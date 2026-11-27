@@ -7,16 +7,30 @@ public final class InputMethodController: IMKInputController {
     private let inputDelegate = InputMethodDelegate()
     private let commandRouter = CommandRouter()
     private let sceneEngine = SceneProfileEngine()
-    private let aiService = AIServiceFactory.makeService()
+    private var aiService: any AICommandServicing = MockAIService()
+    private let configManager: ConfigManager
     private var candidatesWindow: IMKCandidates?
 
     public override init!(server: IMKServer!, delegate: Any!, client: Any!) {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        self.configManager = ConfigManager(
+            store: FileConfigStore(directory: base.appendingPathComponent("InputMethodProduct", isDirectory: true))
+        )
         super.init(server: server, delegate: delegate, client: client)
         candidatesWindow = IMKCandidates(
             server: server,
             panelType: kIMKSingleRowSteppingCandidatePanel
         )
         candidatesWindow?.setDismissesAutomatically(false)
+
+        Task { [weak self] in
+            guard let configuration = try? await self?.configManager.load() else { return }
+            let service = AIServiceFactory.makeService(configuration: configuration.ai)
+            DispatchQueue.main.async { [weak self] in
+                self?.aiService = service
+            }
+        }
     }
 
     // MARK: - IMKServerInput

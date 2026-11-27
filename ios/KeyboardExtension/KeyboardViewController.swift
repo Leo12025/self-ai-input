@@ -7,7 +7,13 @@ public final class KeyboardViewController: UIInputViewController {
     private var gestureMachine = GestureStateMachine()
     private let commandRouter = CommandRouter()
     private let privacyGuard = PrivacyGuard()
-    private let aiService = AIServiceFactory.makeService()
+    private var aiService: any AICommandServicing = MockAIService()
+    private lazy var configManager: ConfigManager = {
+        let fallback = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = AppGroup.containerURL() ?? fallback
+        return ConfigManager(store: FileConfigStore(directory: directory))
+    }()
 
     private let suggestionLabel = UILabel()
     private let aiButton = UIButton(type: .system)
@@ -24,6 +30,14 @@ public final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         buildUI()
         updateSuggestions()
+
+        Task { [weak self] in
+            guard let configuration = try? await self?.configManager.load() else { return }
+            let service = AIServiceFactory.makeService(configuration: configuration.ai)
+            DispatchQueue.main.async { [weak self] in
+                self?.aiService = service
+            }
+        }
     }
 
     // MARK: - UI

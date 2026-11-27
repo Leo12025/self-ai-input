@@ -4,10 +4,10 @@
 
 ## 结构
 
-- `Sources/InputCore`：纯Swift共享内核（短语展开、输入缓冲区、手势状态机、几何热区引擎、AI 命令、命令路由、场景配置、隐私过滤、配置模型），不依赖 AppKit/UIKit。
+- `Sources/InputCore`：纯Swift共享内核（短语展开、输入缓冲区、手势状态机、几何热区引擎、AI 命令、命令路由、场景配置、隐私过滤、配置管理与持久化），不依赖 AppKit/UIKit。
 - `Tests/InputCoreTests`：内核单元测试。
-- `macos/`：macOS 输入法（InputMethodKit 事件链、组合文本、候选窗、上屏）、候选窗、菜单栏、全局热键、设置界面。
-- `ios/`：iOS 容器 App、键盘扩展（按键视图、候选提示、长按变体、空格触控板、选区 AI）、分享扩展、小组件。
+- `macos/`：macOS 输入法（InputMethodKit 事件链、组合文本、候选窗、上屏）、候选窗、菜单栏、全局热键、可保存配置的设置界面。
+- `ios/`：iOS 容器 App（App Group 配置持久化）、键盘扩展（按键视图、候选提示、长按变体、空格触控板、选区 AI）、分享扩展、小组件。
 - `shared/`：双端共享资源与配置说明。
 
 `InputMethodProduct.xcodeproj` 由 `scripts/generate_xcodeproj.py` 生成，包含 5 个 target：`InputMethod`（macOS 输入法 bundle）、`InputMethodSettings`（macOS 设置 App）、`InputMethodContainer`（iOS 容器 App）、`KeyboardExtension`、`ShareExtension`。Xcode 导航栏按 `Sources/Tests/macos/ios/shared` 的真实目录层级分组。各 target 直接编译 `InputCore` 源码，不依赖 SwiftPM 解析。`InputCore` 仍可通过 Swift Package 独立编译测试。
