@@ -78,17 +78,23 @@ public struct AIConfiguration: Codable, Sendable {
     public var model: String
     public var tone: Tone
     public var cloudEnabled: Bool
+    public var endpointURL: String?
+    public var apiKeyEnvironmentVariable: String?
 
     public init(
         provider: String = "mock",
         model: String = "default",
         tone: Tone = .concise,
-        cloudEnabled: Bool = true
+        cloudEnabled: Bool = true,
+        endpointURL: String? = nil,
+        apiKeyEnvironmentVariable: String? = "INPUT_METHOD_AI_API_KEY"
     ) {
         self.provider = provider
         self.model = model
         self.tone = tone
         self.cloudEnabled = cloudEnabled
+        self.endpointURL = endpointURL
+        self.apiKeyEnvironmentVariable = apiKeyEnvironmentVariable
     }
 }
 

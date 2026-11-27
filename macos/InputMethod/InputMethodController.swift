@@ -6,7 +6,7 @@ public final class InputMethodController: IMKInputController {
     private var composition = ""
     private let inputDelegate = InputMethodDelegate()
     private let commandRouter = CommandRouter()
-    private let aiService = MockAIService()
+    private let aiService = AIServiceFactory.makeService()
     private var candidatesWindow: IMKCandidates?
 
     public override init!(server: IMKServer!, delegate: Any!, client: Any!) {

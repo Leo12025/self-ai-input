@@ -39,6 +39,10 @@ python3 scripts/generate_xcodeproj.py
 
 `--disable-sandbox` 用于关闭 SwiftPM 的嵌套沙盒；在部分 IDE 内置终端环境中，默认嵌套沙盒会被系统拒绝。
 
+## AI 服务配置
+
+`AIServiceFactory.makeService()` 在缺少配置时自动回退到 `MockAIService`。接入真实模型需设置 `AIConfiguration.endpointURL`（OpenAI 兼容 `/chat/completions`）与 `model`，并通过环境变量 `INPUT_METHOD_AI_API_KEY` 提供密钥；密钥不写入配置文件。未设置 endpoint 或密钥时，双端仍可编译运行，只是 AI 结果为本地模拟。
+
 ## 接入前需替换
 
 - `Sources/InputCore/Support/AppGroup.swift` 与 `ios/*/*.entitlements` 中的 `group.com.example.inputmethod` 改为实际 App Group 标识。

@@ -7,6 +7,23 @@ public enum AICommand: Equatable, Sendable {
     case summarize(String)
     case code(String)
     case ask(String)
+
+    public var prompt: String {
+        switch self {
+        case .translate(let text):
+            return "将以下文本翻译成英文，只输出译文：\n\(text)"
+        case .polish(let text):
+            return "润色以下文本，保持原意，只输出润色结果：\n\(text)"
+        case .reply(let text, let tone):
+            return "根据以下语境生成 3 条回复，语气为 \(tone.rawValue)，每行一条：\n\(text)"
+        case .summarize(let text):
+            return "用中文总结以下内容，只输出摘要：\n\(text)"
+        case .code(let text):
+            return "根据需求生成简洁代码，只输出代码：\n\(text)"
+        case .ask(let text):
+            return text
+        }
+    }
 }
 
 public struct AIContext: Sendable {

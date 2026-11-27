@@ -7,7 +7,7 @@ public final class KeyboardViewController: UIInputViewController {
     private var gestureMachine = GestureStateMachine()
     private let commandRouter = CommandRouter()
     private let privacyGuard = PrivacyGuard()
-    private let aiService = MockAIService()
+    private let aiService = AIServiceFactory.makeService()
 
     private let suggestionLabel = UILabel()
     private let aiButton = UIButton(type: .system)
