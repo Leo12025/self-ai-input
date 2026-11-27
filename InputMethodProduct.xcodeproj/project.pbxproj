@@ -131,6 +131,12 @@
 			"path" = "macos/InputMethod/Info.plist";
 			"sourceTree" = "<group>";
 		};
+		"123F09EC31B02833EED388A1" = 		{
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "macos/InputMethod/InputMethodController.swift";
+			"sourceTree" = "<group>";
+		};
 		"AAC7B6A987790D50DDF4A4D2" = 		{
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -204,19 +210,23 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "98F9ADAE1B6CC25F8D163E9D";
 		};
-		"A5275E7FC11F4929462B6989" = 		{
+		"2360148BC2D9293798BFA500" = 		{
+			"isa" = "PBXBuildFile";
+			"fileRef" = "123F09EC31B02833EED388A1";
+		};
+		"117F3489BAE5C2ED4D3E57C6" = 		{
 			"isa" = "PBXBuildFile";
 			"fileRef" = "AAC7B6A987790D50DDF4A4D2";
 		};
-		"6F51844D3E81D81E5C942F4A" = 		{
+		"B0E4E65879A2BA1C829DAC05" = 		{
 			"isa" = "PBXBuildFile";
 			"fileRef" = "B2D0C278C38127B1CE3DD847";
 		};
-		"694B654C2839804F8D1104AE" = 		{
+		"ACF960C9DF7BDD3FADB7ED5A" = 		{
 			"isa" = "PBXBuildFile";
 			"fileRef" = "4DC12343F206F9A1B8770E51";
 		};
-		"8B74665C060F135B281EE1A9" = 		{
+		"30FE19EA202A6035BC2FEDAD" = 		{
 			"isa" = "PBXBuildFile";
 			"fileRef" = "686250C3DFB3D1393B4EAC2C";
 		};
@@ -233,10 +243,11 @@
 				"CED50B8A38BC68E24ACE63B8",
 				"2D0C1606DB24556C4455ECC6",
 				"656880DC626EAE4D1E5067AC",
-				"A5275E7FC11F4929462B6989",
-				"6F51844D3E81D81E5C942F4A",
-				"694B654C2839804F8D1104AE",
-				"8B74665C060F135B281EE1A9",
+				"2360148BC2D9293798BFA500",
+				"117F3489BAE5C2ED4D3E57C6",
+				"B0E4E65879A2BA1C829DAC05",
+				"ACF960C9DF7BDD3FADB7ED5A",
+				"30FE19EA202A6035BC2FEDAD",
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;
 		};
@@ -1042,6 +1053,7 @@
 				"B2D0C278C38127B1CE3DD847",
 				"686250C3DFB3D1393B4EAC2C",
 				"9047DCE6B1F7ACC18BAAC8CA",
+				"123F09EC31B02833EED388A1",
 				"AAC7B6A987790D50DDF4A4D2",
 				"4DC12343F206F9A1B8770E51",
 				"8BE0C5734ACB812BD15A2483",

@@ -24,5 +24,7 @@
 	<string>InputMethodProductConnection</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
+	<key>NSPrincipalClass</key>
+	<string>InputMethodController</string>
 </dict>
 </plist>

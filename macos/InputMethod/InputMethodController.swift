@@ -1,0 +1,132 @@
+import AppKit
+import InputMethodKit
+
+@objc(InputMethodController)
+public final class InputMethodController: IMKInputController {
+    private var composition = ""
+    private let inputDelegate = InputMethodDelegate()
+    private var candidatesWindow: IMKCandidates?
+
+    public override init!(server: IMKServer!, delegate: Any!, client: Any!) {
+        super.init(server: server, delegate: delegate, client: client)
+        candidatesWindow = IMKCandidates(
+            server: server,
+            panelType: kIMKSingleRowSteppingCandidatePanel
+        )
+        candidatesWindow?.setDismissesAutomatically(false)
+    }
+
+    // MARK: - IMKServerInput
+
+    public override func inputText(_ text: String!, client: Any!) -> Bool {
+        guard let text, !text.isEmpty else { return false }
+
+        if text == "\u{08}" || text == "\u{7F}" {
+            deleteBackward()
+            return true
+        }
+        if text == " " || text == "\r" || text == "\n" {
+            commitComposition(self)
+            return true
+        }
+
+        composition.append(text)
+        updateMarkedText()
+        refreshCandidates()
+        return true
+    }
+
+    public override func didCommand(by selector: Selector!, client: Any!) -> Bool {
+        if selector == #selector(NSResponder.deleteBackward(_:)) {
+            deleteBackward()
+            return true
+        }
+        if selector == #selector(NSResponder.insertNewline(_:)) ||
+            selector == #selector(NSResponder.insertTab(_:)) {
+            commitComposition(self)
+            return true
+        }
+        return false
+    }
+
+    public override func commitComposition(_ sender: Any!) {
+        let source = composition
+        guard !source.isEmpty else { return }
+
+        let output = inputDelegate.expand(source)?.text ?? source
+        client()?.insertText(output, replacementRange: NSMakeRange(NSNotFound, 0))
+        clearComposition()
+    }
+
+    public override func composedString(_ sender: Any!) -> Any! {
+        composition as NSString
+    }
+
+    public override func originalString(_ sender: Any!) -> NSAttributedString! {
+        NSAttributedString(string: composition)
+    }
+
+    @objc(candidates:)
+    public override func candidates(_ sender: Any!) -> [Any]! {
+        let items = candidateStrings()
+        candidatesWindow?.setCandidateData(items)
+        return items
+    }
+
+    @objc(candidateSelected:)
+    public override func candidateSelected(_ candidate: NSAttributedString!) {
+        guard let text = candidate?.string, !text.isEmpty else { return }
+        client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+        clearComposition()
+    }
+
+    public override func candidateSelectionChanged(_ candidateString: NSAttributedString!) {
+        // 候选高亮变化暂不需要额外处理。
+    }
+
+    // MARK: - Private
+
+    private func candidateStrings() -> [String] {
+        guard !composition.isEmpty else { return [] }
+        return InputConfiguration.default.phrases
+            .filter { $0.isEnabled && $0.keyword.hasPrefix(composition) }
+            .map { $0.expansion }
+    }
+
+    private func refreshCandidates() {
+        let items = candidateStrings()
+        candidatesWindow?.setCandidateData(items)
+        if items.isEmpty {
+            candidatesWindow?.hide()
+        } else {
+            candidatesWindow?.show()
+        }
+    }
+
+    private func deleteBackward() {
+        guard !composition.isEmpty else { return }
+        composition.removeLast()
+        updateMarkedText()
+        refreshCandidates()
+    }
+
+    private func updateMarkedText() {
+        client()?.setMarkedText(
+            composition as NSString,
+            selectionRange: NSRange(location: composition.utf16.count, length: 0),
+            replacementRange: NSMakeRange(NSNotFound, 0)
+        )
+        updateComposition()
+    }
+
+    private func clearComposition() {
+        composition = ""
+        candidatesWindow?.hide()
+        client()?.setMarkedText(
+            "" as NSString,
+            selectionRange: NSRange(location: 0, length: 0),
+            replacementRange: NSMakeRange(NSNotFound, 0)
+        )
+        updateComposition()
+    }
+}
