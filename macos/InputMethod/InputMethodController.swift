@@ -5,6 +5,8 @@ import InputMethodKit
 public final class InputMethodController: IMKInputController {
     private var composition = ""
     private let inputDelegate = InputMethodDelegate()
+    private let commandRouter = CommandRouter()
+    private let aiService = MockAIService()
     private var candidatesWindow: IMKCandidates?
 
     public override init!(server: IMKServer!, delegate: Any!, client: Any!) {
@@ -53,9 +55,32 @@ public final class InputMethodController: IMKInputController {
         let source = composition
         guard !source.isEmpty else { return }
 
-        let output = inputDelegate.expand(source)?.text ?? source
-        client()?.insertText(output, replacementRange: NSMakeRange(NSNotFound, 0))
-        clearComposition()
+        switch commandRouter.route(source) {
+        case .ai(let command):
+            let context = AIContext(text: source)
+            let service = aiService
+            Task { [weak self] in
+                let result = try? await service.run(command, context: context)
+                let text = result?.text ?? source
+                DispatchQueue.main.async { [weak self] in
+                    self?.client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+                    self?.clearComposition()
+                }
+            }
+
+        case .phrase(let expansion):
+            client()?.insertText(expansion.text, replacementRange: NSMakeRange(NSNotFound, 0))
+            clearComposition()
+
+        case .blocked:
+            // 敏感字段不做云端处理，直接上屏原文，避免把 AI 内容写入密码框。
+            client()?.insertText(source, replacementRange: NSMakeRange(NSNotFound, 0))
+            clearComposition()
+
+        case .plain:
+            client()?.insertText(source, replacementRange: NSMakeRange(NSNotFound, 0))
+            clearComposition()
+        }
     }
 
     public override func composedString(_ sender: Any!) -> Any! {

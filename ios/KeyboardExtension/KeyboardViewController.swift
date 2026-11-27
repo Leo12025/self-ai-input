@@ -5,6 +5,9 @@ public final class KeyboardViewController: UIInputViewController {
     private var composition = CompositionBuffer()
     private let hotzoneEngine = HotzoneEngine(layout: .iPhonePortrait)
     private var gestureMachine = GestureStateMachine()
+    private let commandRouter = CommandRouter()
+    private let privacyGuard = PrivacyGuard()
+    private let aiService = MockAIService()
 
     private let suggestionLabel = UILabel()
     private let aiButton = UIButton(type: .system)
@@ -234,16 +237,37 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func aiButtonTapped() {
-        let command = AICommandParser.parse("/润色 \(composition.text)")
-        guard let command else { return }
-        Task {
-            let result = try? await MockAIService().run(command, context: AIContext(text: composition.text))
-            if let text = result?.text {
-                await MainActor.run {
-                    textDocumentProxy.insertText(text)
-                    composition.clear()
-                    updateSuggestions()
+        let source = (isSelection ? textDocumentProxy.selectedText : nil) ?? composition.text
+        guard !source.isEmpty else {
+            suggestionLabel.text = "没有可处理的文本"
+            return
+        }
+
+        let decision = privacyGuard.canUseCloud(text: source)
+        guard decision.allowed else {
+            suggestionLabel.text = "敏感内容已禁用云端 AI"
+            return
+        }
+
+        guard let command = commandRouter.route("/润色 \(source)").aiCommand else {
+            suggestionLabel.text = "无法生成 AI 命令"
+            return
+        }
+
+        let service = aiService
+        let usesSelection = isSelection
+        let context = AIContext(text: source, selection: usesSelection ? source : nil)
+        Task { [weak self] in
+            let result = try? await service.run(command, context: context)
+            let text = result?.text ?? source
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.textDocumentProxy.insertText(text)
+                if !usesSelection {
+                    self.composition.clear()
                 }
+                self.isSelection = false
+                self.updateSuggestions()
             }
         }
     }
