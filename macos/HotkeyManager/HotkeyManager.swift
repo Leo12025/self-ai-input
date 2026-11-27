@@ -8,6 +8,7 @@ public final class HotkeyManager {
 
     private let bindings: [HotkeyBinding]
     private let handler: Handler
+    private let hotzoneEngine = HotzoneEngine(layout: .macOSFloating)
     private var eventTap: Any?
 
     public init(
@@ -33,5 +34,16 @@ public final class HotkeyManager {
     public func dispatch(_ keyCombo: String) {
         guard let action = action(for: keyCombo) else { return }
         handler(action)
+    }
+
+    /// 判断归一化坐标是否落在屏幕边缘热区，用于触发 AI 侧栏。
+    public func shouldOpenAIPanel(at point: Point) -> Bool {
+        guard let zone = hotzoneEngine.zone(at: point) else { return false }
+        switch zone {
+        case .screenEdgeLeft, .screenEdgeRight, .keyboardEdgeLeft, .keyboardEdgeRight:
+            return true
+        default:
+            return false
+        }
     }
 }

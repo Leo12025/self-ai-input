@@ -4,7 +4,7 @@
 
 ## 结构
 
-- `Sources/InputCore`：纯Swift共享内核（短语展开、手势状态机、AI 命令、隐私过滤、配置模型），不依赖 AppKit/UIKit。
+- `Sources/InputCore`：纯Swift共享内核（短语展开、输入缓冲区、手势状态机、几何热区引擎、AI 命令、隐私过滤、配置模型），不依赖 AppKit/UIKit。
 - `Tests/InputCoreTests`：内核单元测试。
 - `macos/`：macOS 输入法（InputMethodKit）、候选窗、菜单栏、全局热键、设置界面源码骨架。
 - `ios/`：iOS 容器 App、键盘扩展、分享扩展、小组件源码骨架。

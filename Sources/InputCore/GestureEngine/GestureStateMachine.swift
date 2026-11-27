@@ -23,6 +23,7 @@ public enum GestureAction: Sendable, Equatable {
     case trackpad
     case selection
     case aiPanel
+    case deleteBackward
     case clearComposition
     case cursorMove(dx: Double, dy: Double)
 }
@@ -50,6 +51,7 @@ public struct GestureStateMachine: Sendable {
                 return .aiPanel
             case .idle:
                 if key == "shift" { return .uppercaseNext }
+                if key == "delete" { return .deleteBackward }
                 return .input(key)
             }
 
