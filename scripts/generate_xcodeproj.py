@@ -146,9 +146,41 @@ for path in sorted(all_files):
         "PBXFileReference",
         "file:" + path,
         lastKnownFileType=file_type,
-        path=path,
+        path=Path(path).name,
         sourceTree="<group>",
     )
+
+# 按真实目录结构建立 Xcode 分组，保持导航器层级与仓库一致。
+root_children = []
+directory_groups = {}
+for path in sorted(all_files):
+    parts = path.split("/")[:-1]
+    for depth in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:depth])
+        if prefix in directory_groups:
+            continue
+        parent_prefix = "/".join(parts[: depth - 1])
+        parent_id = directory_groups.get(parent_prefix)
+        group_id = add_object(
+            "PBXGroup",
+            "group:dir:" + prefix,
+            children=[],
+            name=parts[depth - 1],
+            path=parts[depth - 1],
+            sourceTree="<group>",
+        )
+        directory_groups[prefix] = group_id
+        if parent_id is None:
+            root_children.append(group_id)
+        else:
+            objects[parent_id]["children"].append(group_id)
+
+    parent_prefix = "/".join(parts)
+    parent_id = directory_groups.get(parent_prefix)
+    if parent_id is None:
+        root_children.append(file_refs[path])
+    else:
+        objects[parent_id]["children"].append(file_refs[path])
 
 products_group_children = []
 target_ids = []
@@ -291,7 +323,7 @@ products_group = add_object(
 main_group = add_object(
     "PBXGroup",
     "group:main",
-    children=[file_refs[p] for p in sorted(all_files)] + [products_group],
+    children=root_children + [products_group],
     sourceTree="<group>",
 )
 

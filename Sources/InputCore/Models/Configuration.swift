@@ -128,6 +128,7 @@ public struct InputConfiguration: Codable, Sendable {
     public var gesture: GestureConfiguration
     public var ai: AIConfiguration
     public var privacy: PrivacyConfiguration
+    public var sceneProfiles: [SceneProfile]
 
     public init(
         schemaVersion: Int = 1,
@@ -135,7 +136,8 @@ public struct InputConfiguration: Codable, Sendable {
         hotkeys: [HotkeyBinding] = InputConfiguration.defaultHotkeys,
         gesture: GestureConfiguration = GestureConfiguration(),
         ai: AIConfiguration = AIConfiguration(),
-        privacy: PrivacyConfiguration = PrivacyConfiguration()
+        privacy: PrivacyConfiguration = PrivacyConfiguration(),
+        sceneProfiles: [SceneProfile] = InputConfiguration.defaultSceneProfiles
     ) {
         self.schemaVersion = schemaVersion
         self.phrases = phrases
@@ -143,6 +145,7 @@ public struct InputConfiguration: Codable, Sendable {
         self.gesture = gesture
         self.ai = ai
         self.privacy = privacy
+        self.sceneProfiles = sceneProfiles
     }
 
     public static let `default` = InputConfiguration()
@@ -157,5 +160,32 @@ public struct InputConfiguration: Codable, Sendable {
         HotkeyBinding(keyCombo: "ctrl+shift+a", action: .askAI),
         HotkeyBinding(keyCombo: "ctrl+shift+v", action: .voice),
         HotkeyBinding(keyCombo: "ctrl+shift+p", action: .privacyMode)
+    ]
+
+    public static let defaultSceneProfiles: [SceneProfile] = [
+        SceneProfile(
+            id: "code",
+            name: "编程",
+            appIdentifiers: ["com.microsoft.VSCode", "com.apple.dt.Xcode", "com.jetbrains.*"],
+            phraseGroup: "编程",
+            tone: .concise,
+            aiCommands: ["/码", "/查"]
+        ),
+        SceneProfile(
+            id: "chat",
+            name: "聊天",
+            appIdentifiers: ["com.tencent.xin", "com.apple.MobileSMS", "com.whatsapp", "com.slack"],
+            phraseGroup: "聊天",
+            tone: .relaxed,
+            aiCommands: ["/高情商", "/写"]
+        ),
+        SceneProfile(
+            id: "work",
+            name: "工作",
+            appIdentifiers: ["com.apple.mail", "com.microsoft.Word", "com.microsoft.Excel"],
+            phraseGroup: "工作",
+            tone: .formal,
+            aiCommands: ["/写", "/总结", "/翻译"]
+        )
     ]
 }

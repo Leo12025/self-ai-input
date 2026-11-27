@@ -6,6 +6,7 @@ public final class InputMethodController: IMKInputController {
     private var composition = ""
     private let inputDelegate = InputMethodDelegate()
     private let commandRouter = CommandRouter()
+    private let sceneEngine = SceneProfileEngine()
     private let aiService = AIServiceFactory.makeService()
     private var candidatesWindow: IMKCandidates?
 
@@ -56,8 +57,10 @@ public final class InputMethodController: IMKInputController {
         guard !source.isEmpty else { return }
 
         switch commandRouter.route(source) {
-        case .ai(let command):
-            let context = AIContext(text: source)
+        case .ai(let routedCommand):
+            let appIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            let command = sceneEngine.apply(to: routedCommand, appIdentifier: appIdentifier)
+            let context = AIContext(text: source, appIdentifier: appIdentifier)
             let service = aiService
             Task { [weak self] in
                 let result = try? await service.run(command, context: context)
