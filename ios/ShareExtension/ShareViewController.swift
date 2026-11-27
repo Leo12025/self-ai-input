@@ -1,5 +1,4 @@
 import UIKit
-import InputCore
 
 /// 分享扩展骨架：选中文本 → AI 命令。
 public final class ShareViewController: UIViewController {

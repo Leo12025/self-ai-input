@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""生成 InputMethodProduct.xcodeproj（不依赖 XcodeGen）。"""
+
+from pathlib import Path
+import hashlib
+
+ROOT = Path(__file__).resolve().parent.parent
+PROJECT_DIR = ROOT / "InputMethodProduct.xcodeproj"
+
+
+def oid(label: str) -> str:
+    return hashlib.md5(label.encode("utf-8")).hexdigest()[:24].upper()
+
+
+objects = {}
+
+
+def add_object(isa: str, label: str, **fields):
+    identifier = oid(label)
+    obj = {"isa": isa}
+    obj.update(fields)
+    objects[identifier] = obj
+    return identifier
+
+
+def quote(value: str) -> str:
+    value = value.replace("\\", "\\\\").replace('"', '\\"')
+    value = value.replace("\n", "\\n")
+    return f'"{value}"'
+
+
+def render(value, indent=0):
+    pad = "\t" * indent
+    if isinstance(value, dict):
+        lines = [pad + "{"]
+        for key, item in value.items():
+            lines.append("\t" * (indent + 1) + quote(str(key)) + " = " + render(item, indent + 1) + ";")
+        lines.append(pad + "}")
+        return "\n".join(lines)
+    if isinstance(value, list):
+        lines = [pad + "("]
+        for item in value:
+            lines.append("\t" * (indent + 1) + render(item, indent + 1) + ",")
+        lines.append(pad + ")")
+        return "\n".join(lines)
+    if isinstance(value, bool):
+        return "YES" if value else "NO"
+    if isinstance(value, int):
+        return str(value)
+    return quote(str(value))
+
+
+core_sources = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "Sources/InputCore").rglob("*.swift"))
+
+
+def glob_sources(pattern: str):
+    return sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(pattern))
+
+
+target_specs = [
+    {
+        "name": "InputMethod",
+        "label": "macos_ime",
+        "product": "InputMethod.bundle",
+        "type": "com.apple.product-type.bundle",
+        "platform": "macos",
+        "bundle_id": "com.example.inputmethod.ime",
+        "infoplist": "macos/InputMethod/Info.plist",
+        "sources": core_sources
+        + glob_sources("macos/InputMethod/*.swift")
+        + glob_sources("macos/CandidatePanel/*.swift")
+        + glob_sources("macos/MenuBarApp/*.swift")
+        + glob_sources("macos/HotkeyManager/*.swift"),
+        "extra": {
+            "WRAPPER_EXTENSION": "bundle",
+            "INSTALL_PATH": "/Library/Input Methods",
+            "PRODUCT_NAME": "InputMethod",
+        },
+    },
+    {
+        "name": "InputMethodSettings",
+        "label": "macos_settings",
+        "product": "InputMethodSettings.app",
+        "type": "com.apple.product-type.application",
+        "platform": "macos",
+        "bundle_id": "com.example.inputmethod.settings",
+        "infoplist": "macos/SettingsApp/Info.plist",
+        "sources": core_sources + glob_sources("macos/SettingsApp/*.swift"),
+        "extra": {"PRODUCT_NAME": "InputMethodSettings"},
+    },
+    {
+        "name": "InputMethodContainer",
+        "label": "ios_container",
+        "product": "InputMethodContainer.app",
+        "type": "com.apple.product-type.application",
+        "platform": "ios",
+        "bundle_id": "com.example.inputmethod.container",
+        "infoplist": "ios/ContainerApp/Info.plist",
+        "entitlements": "ios/ContainerApp/ContainerApp.entitlements",
+        "sources": core_sources + glob_sources("ios/ContainerApp/*.swift"),
+        "extra": {"PRODUCT_NAME": "InputMethodContainer"},
+    },
+    {
+        "name": "KeyboardExtension",
+        "label": "ios_keyboard",
+        "product": "KeyboardExtension.appex",
+        "type": "com.apple.product-type.app-extension",
+        "platform": "ios",
+        "bundle_id": "com.example.inputmethod.container.keyboard",
+        "infoplist": "ios/KeyboardExtension/Info.plist",
+        "entitlements": "ios/KeyboardExtension/KeyboardExtension.entitlements",
+        "sources": core_sources + glob_sources("ios/KeyboardExtension/*.swift"),
+        "extra": {"PRODUCT_NAME": "KeyboardExtension", "SKIP_INSTALL": "YES"},
+    },
+    {
+        "name": "ShareExtension",
+        "label": "ios_share",
+        "product": "ShareExtension.appex",
+        "type": "com.apple.product-type.app-extension",
+        "platform": "ios",
+        "bundle_id": "com.example.inputmethod.container.share",
+        "infoplist": "ios/ShareExtension/Info.plist",
+        "entitlements": "ios/ShareExtension/ShareExtension.entitlements",
+        "sources": core_sources + glob_sources("ios/ShareExtension/*.swift"),
+        "extra": {"PRODUCT_NAME": "ShareExtension", "SKIP_INSTALL": "YES"},
+    },
+]
+
+all_files = set()
+for spec in target_specs:
+    all_files.update(spec["sources"])
+    all_files.add(spec["infoplist"])
+    if "entitlements" in spec:
+        all_files.add(spec["entitlements"])
+
+file_refs = {}
+for path in sorted(all_files):
+    suffix = Path(path).suffix
+    if suffix == ".swift":
+        file_type = "sourcecode.swift"
+    elif suffix == ".plist" or suffix == ".entitlements":
+        file_type = "text.plist.xml"
+    else:
+        file_type = "file"
+    file_refs[path] = add_object(
+        "PBXFileReference",
+        "file:" + path,
+        lastKnownFileType=file_type,
+        path=path,
+        sourceTree="<group>",
+    )
+
+products_group_children = []
+target_ids = []
+target_attributes = {}
+
+for spec in target_specs:
+    label = spec["label"]
+
+    product_ref = add_object(
+        "PBXFileReference",
+        "product:" + label,
+        explicitFileType=(
+            "wrapper.bundle"
+            if spec["type"] == "com.apple.product-type.bundle"
+            else "wrapper.application"
+            if spec["type"] == "com.apple.product-type.application"
+            else "wrapper.app-extension"
+        ),
+        includeInIndex=0,
+        path=spec["product"],
+        sourceTree="BUILT_PRODUCTS_DIR",
+    )
+    products_group_children.append(product_ref)
+
+    build_files = []
+    for index, source in enumerate(spec["sources"]):
+        build_files.append(
+            add_object(
+                "PBXBuildFile",
+                f"build:{label}:{index}:{source}",
+                fileRef=file_refs[source],
+            )
+        )
+
+    sources_phase = add_object(
+        "PBXSourcesBuildPhase",
+        f"sources:{label}",
+        buildActionMask=2147483647,
+        files=build_files,
+        runOnlyForDeploymentPostprocessing=0,
+    )
+    frameworks_phase = add_object(
+        "PBXFrameworksBuildPhase",
+        f"frameworks:{label}",
+        buildActionMask=2147483647,
+        files=[],
+        runOnlyForDeploymentPostprocessing=0,
+    )
+    resources_phase = add_object(
+        "PBXResourcesBuildPhase",
+        f"resources:{label}",
+        buildActionMask=2147483647,
+        files=[],
+        runOnlyForDeploymentPostprocessing=0,
+    )
+
+    common_settings = {
+        "ALWAYS_SEARCH_USER_PATHS": "NO",
+        "CLANG_ENABLE_MODULES": "YES",
+        "CLANG_ENABLE_OBJC_ARC": "YES",
+        "CODE_SIGNING_ALLOWED": "NO",
+        "CODE_SIGNING_REQUIRED": "NO",
+        "CODE_SIGN_STYLE": "Manual",
+        "DEVELOPMENT_TEAM": "",
+        "ENABLE_TESTABILITY": "YES",
+        "GENERATE_INFOPLIST_FILE": "NO",
+        "INFOPLIST_FILE": spec["infoplist"],
+        "IPHONEOS_DEPLOYMENT_TARGET": "16.0" if spec["platform"] == "ios" else None,
+        "MACOSX_DEPLOYMENT_TARGET": "13.0" if spec["platform"] == "macos" else None,
+        "PRODUCT_BUNDLE_IDENTIFIER": spec["bundle_id"],
+        "SDKROOT": "iphoneos" if spec["platform"] == "ios" else "macosx",
+        "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator" if spec["platform"] == "ios" else "macosx",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_STRICT_CONCURRENCY": "minimal",
+        "SWIFT_VERSION": "5.0",
+        "TARGETED_DEVICE_FAMILY": "1,2" if spec["platform"] == "ios" else None,
+    }
+    common_settings = {k: v for k, v in common_settings.items() if v is not None}
+    if "entitlements" in spec:
+        common_settings["CODE_SIGN_ENTITLEMENTS"] = spec["entitlements"]
+    common_settings.update(spec["extra"])
+
+    debug_settings = dict(common_settings)
+    debug_settings.update(
+        {
+            "DEBUG_INFORMATION_FORMAT": "dwarf",
+            "ENABLE_TESTABILITY": "YES",
+            "GCC_OPTIMIZATION_LEVEL": "0",
+            "ONLY_ACTIVE_ARCH": "YES",
+            "SWIFT_OPTIMIZATION_LEVEL": "-Onone",
+        }
+    )
+    release_settings = dict(common_settings)
+    release_settings.update(
+        {
+            "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
+            "ENABLE_NS_ASSERTIONS": "NO",
+            "SWIFT_COMPILATION_MODE": "wholemodule",
+            "SWIFT_OPTIMIZATION_LEVEL": "-O",
+            "VALIDATE_PRODUCT": "YES",
+        }
+    )
+
+    debug_config = add_object("XCBuildConfiguration", f"config:{label}:debug", buildSettings=debug_settings, name="Debug")
+    release_config = add_object("XCBuildConfiguration", f"config:{label}:release", buildSettings=release_settings, name="Release")
+    config_list = add_object(
+        "XCConfigurationList",
+        f"configlist:{label}",
+        buildConfigurations=[debug_config, release_config],
+        defaultConfigurationIsVisible=0,
+        defaultConfigurationName="Release",
+    )
+
+    target_id = add_object(
+        "PBXNativeTarget",
+        f"target:{label}",
+        buildConfigurationList=config_list,
+        buildPhases=[sources_phase, frameworks_phase, resources_phase],
+        buildRules=[],
+        dependencies=[],
+        name=spec["name"],
+        productName=spec["name"],
+        productReference=product_ref,
+        productType=spec["type"],
+    )
+    target_ids.append(target_id)
+    target_attributes[target_id] = {
+        "CreatedOnToolsVersion": "27.2",
+        "ProvisioningStyle": "Manual",
+    }
+
+products_group = add_object(
+    "PBXGroup",
+    "group:products",
+    children=products_group_children,
+    name="Products",
+    sourceTree="<group>",
+)
+
+main_group = add_object(
+    "PBXGroup",
+    "group:main",
+    children=[file_refs[p] for p in sorted(all_files)] + [products_group],
+    sourceTree="<group>",
+)
+
+project_debug = add_object(
+    "XCBuildConfiguration",
+    "config:project:debug",
+    buildSettings={
+        "ALWAYS_SEARCH_USER_PATHS": "NO",
+        "CLANG_ENABLE_MODULES": "YES",
+        "CODE_SIGNING_ALLOWED": "NO",
+        "OBJROOT": "$(PROJECT_DIR)/build",
+        "SYMROOT": "$(PROJECT_DIR)/build",
+    },
+    name="Debug",
+)
+project_release = add_object(
+    "XCBuildConfiguration",
+    "config:project:release",
+    buildSettings={
+        "ALWAYS_SEARCH_USER_PATHS": "NO",
+        "CLANG_ENABLE_MODULES": "YES",
+        "CODE_SIGNING_ALLOWED": "NO",
+        "OBJROOT": "$(PROJECT_DIR)/build",
+        "SYMROOT": "$(PROJECT_DIR)/build",
+    },
+    name="Release",
+)
+project_config_list = add_object(
+    "XCConfigurationList",
+    "configlist:project",
+    buildConfigurations=[project_debug, project_release],
+    defaultConfigurationIsVisible=0,
+    defaultConfigurationName="Release",
+)
+
+project_id = add_object(
+    "PBXProject",
+    "project",
+    attributes={
+        "BuildIndependentTargetsInParallel": 1,
+        "LastUpgradeCheck": 2700,
+        "TargetAttributes": target_attributes,
+    },
+    buildConfigurationList=project_config_list,
+    compatibilityVersion="Xcode 14.0",
+    developmentRegion="zh_CN",
+    hasScannedForEncodings=0,
+    knownRegions=["zh_CN", "en", "Base"],
+    mainGroup=main_group,
+    productRefGroup=products_group,
+    projectDirPath="",
+    projectRoot="",
+    targets=target_ids,
+)
+
+content = "// !$*UTF8*$!\n" + render(
+    {
+        "archiveVersion": 1,
+        "classes": {},
+        "objectVersion": 56,
+        "objects": objects,
+        "rootObject": project_id,
+    }
+) + "\n"
+
+PROJECT_DIR.mkdir(parents=True, exist_ok=True)
+(PROJECT_DIR / "project.pbxproj").write_text(content, encoding="utf-8")
+print(f"Generated {PROJECT_DIR / 'project.pbxproj'}")

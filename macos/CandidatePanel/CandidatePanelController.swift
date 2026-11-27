@@ -1,5 +1,4 @@
 import AppKit
-import InputCore
 
 /// 候选窗骨架：可替换为 IMKCandidates 或自绘 NSPanel。
 public final class CandidatePanelController: NSWindowController {

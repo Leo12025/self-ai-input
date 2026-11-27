@@ -1,7 +1,7 @@
 import SwiftUI
-import InputCore
 
 /// 容器 App 骨架：负责权限引导、设置与同步。
+@main
 public struct ContainerApp: App {
     public init() {}
 
@@ -13,7 +13,7 @@ public struct ContainerApp: App {
 }
 
 public struct ContainerRootView: View {
-    @State private var configuration = InputConfiguration.default
+    private let configuration = InputConfiguration.default
 
     public init() {}
 

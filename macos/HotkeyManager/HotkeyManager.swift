@@ -1,5 +1,4 @@
 import Foundation
-import InputCore
 
 /// 全局热键管理器骨架。
 /// 实际接入时在此创建 CGEventTap，并在触发前检查“辅助功能”权限。

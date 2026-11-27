@@ -1,5 +1,4 @@
 import UIKit
-import InputCore
 
 /// iOS 键盘扩展骨架：承载 Z0–Z5 热区与输入上屏。
 public final class KeyboardViewController: UIInputViewController {

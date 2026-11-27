@@ -1,8 +1,7 @@
 import SwiftUI
-import InputCore
 
 public struct SettingsView: View {
-    @State private var configuration = InputConfiguration.default
+    private let configuration = InputConfiguration.default
 
     public init() {}
 
@@ -11,11 +10,11 @@ public struct SettingsView: View {
             Section("概览") {
                 Text("快捷短语：\(configuration.phrases.count) 条")
                 Text("热键绑定：\(configuration.hotkeys.count) 个")
-                Toggle("动态热区", isOn: $configuration.gesture.dynamicHotzoneEnabled)
-                Toggle("云端 AI", isOn: $configuration.ai.cloudEnabled)
+                Text("动态热区：\(configuration.gesture.dynamicHotzoneEnabled ? "开启" : "关闭")")
+                Text("云端 AI：\(configuration.ai.cloudEnabled ? "开启" : "关闭")")
             }
             Section("隐私") {
-                Toggle("敏感字段保护", isOn: $configuration.privacy.sensitiveFieldProtection)
+                Text("敏感字段保护：\(configuration.privacy.sensitiveFieldProtection ? "开启" : "关闭")")
             }
         }
         .frame(width: 420)

@@ -10,18 +10,37 @@
 - `ios/`：iOS 容器 App、键盘扩展、分享扩展、小组件源码骨架。
 - `shared/`：双端共享资源与配置说明。
 
-平台目录中的源码需要加入对应的 Xcode target 后参与编译；`InputCore` 可通过 Swift Package 独立编译测试。
+`InputMethodProduct.xcodeproj` 由 `scripts/generate_xcodeproj.py` 生成，包含 5 个 target：`InputMethod`（macOS 输入法 bundle）、`InputMethodSettings`（macOS 设置 App）、`InputMethodContainer`（iOS 容器 App）、`KeyboardExtension`、`ShareExtension`。各 target 直接编译 `InputCore` 源码，不依赖 SwiftPM 解析。`InputCore` 仍可通过 Swift Package 独立编译测试。
 
 ## 本地验证
+
+Swift Package 单元测试：
 
 ```bash
 swift build --disable-sandbox
 swift test --disable-sandbox
 ```
 
+Xcode 工程编译：
+
+```bash
+xcodebuild -project InputMethodProduct.xcodeproj -target InputMethodSettings -configuration Debug -destination 'generic/platform=macOS' build CODE_SIGNING_ALLOWED=NO
+xcodebuild -project InputMethodProduct.xcodeproj -target InputMethod -configuration Debug -destination 'generic/platform=macOS' build CODE_SIGNING_ALLOWED=NO
+xcodebuild -project InputMethodProduct.xcodeproj -target InputMethodContainer -configuration Debug -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
+xcodebuild -project InputMethodProduct.xcodeproj -target KeyboardExtension -configuration Debug -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
+xcodebuild -project InputMethodProduct.xcodeproj -target ShareExtension -configuration Debug -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
+```
+
+若平台源码或 target 结构变化，重新生成工程：
+
+```bash
+python3 scripts/generate_xcodeproj.py
+```
+
 `--disable-sandbox` 用于关闭 SwiftPM 的嵌套沙盒；在部分 IDE 内置终端环境中，默认嵌套沙盒会被系统拒绝。
 
 ## 接入前需替换
 
-- `Sources/InputCore/Support/AppGroup.swift` 中 `group.com.example.inputmethod` 改为实际 App Group 标识。
-- `macos/`、`ios/` 目录中的骨架文件加入 Xcode 工程，并配置 InputMethodKit / Custom Keyboard Extension 的 Info.plist 与签名能力。
+- `Sources/InputCore/Support/AppGroup.swift` 与 `ios/*/*.entitlements` 中的 `group.com.example.inputmethod` 改为实际 App Group 标识。
+- 真机/上架前配置 Development Team、签名与 App Group 能力；当前工程为本地无签名验证配置。
+- 将 `InputMethod.bundle` 安装到 `~/Library/Input Methods/` 并在系统设置中添加输入源；当前仅验证到编译产物。

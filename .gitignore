@@ -1,4 +1,5 @@
 .build/
+build/
 .swiftpm/xcode/package.xcworkspace/xcuserdata/
 *.xcuserstate
 DerivedData/

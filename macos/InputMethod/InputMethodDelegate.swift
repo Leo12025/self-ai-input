@@ -1,6 +1,5 @@
 import Foundation
 import InputMethodKit
-import InputCore
 
 /// macOS 输入法会话的委托骨架。
 /// 实际接入时将本类实例作为 IMKInputController 的 delegate。
