@@ -39,6 +39,12 @@ public struct CompositionBuffer: Sendable {
         return nil
     }
 
+    /// 平台层 afterDelimiter 模式的便捷入口：命中词条则提交，否则追加分隔符。
+    @discardableResult
+    public mutating func commitOrAppend(delimiter: String) -> ExpansionResult? {
+        handle(delimiter: delimiter)
+    }
+
     @discardableResult
     public mutating func handle(_ action: GestureAction) -> ExpansionResult? {
         switch action {
