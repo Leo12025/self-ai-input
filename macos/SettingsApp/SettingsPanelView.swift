@@ -3,10 +3,13 @@ import AppKit
 final class SettingsPanelView: NSView {
     private let endpointField = NSTextField(string: "")
     private let modelField = NSTextField(string: "")
-    private let keyEnvField = NSTextField(string: "")
+    private let apiKeyField = NSSecureTextField(string: "")
+    private let clearKeyCheckbox = NSButton(checkboxWithTitle: "清除已存密钥", target: nil, action: nil)
+    private let privacyCheckbox = NSButton(checkboxWithTitle: "敏感字段模式", target: nil, action: nil)
     private let cloudCheckbox = NSButton(checkboxWithTitle: "启用云端 AI", target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "")
     private let manager: ConfigManager
+    private let secretStore = KeychainSecretStore()
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -32,14 +35,16 @@ final class SettingsPanelView: NSView {
 
         endpointField.placeholderString = "https://api.example.com/v1/chat/completions"
         modelField.placeholderString = "模型名称"
-        keyEnvField.placeholderString = "INPUT_METHOD_AI_API_KEY"
-        for field in [endpointField, modelField, keyEnvField] {
+        apiKeyField.placeholderString = "API Key（留空并保存可清除）"
+        for field in [endpointField, modelField, apiKeyField] {
             field.font = .systemFont(ofSize: 13)
         }
 
         stack.addArrangedSubview(row(title: "AI Endpoint", field: endpointField))
         stack.addArrangedSubview(row(title: "模型", field: modelField))
-        stack.addArrangedSubview(row(title: "密钥环境变量", field: keyEnvField))
+        stack.addArrangedSubview(row(title: "API Key", field: apiKeyField))
+        stack.addArrangedSubview(clearKeyCheckbox)
+        stack.addArrangedSubview(privacyCheckbox)
         stack.addArrangedSubview(cloudCheckbox)
 
         let saveButton = NSButton(title: "保存配置", target: self, action: #selector(saveConfiguration))
@@ -75,15 +80,19 @@ final class SettingsPanelView: NSView {
 
     private func loadConfiguration() {
         Task { [weak self] in
-            let configuration = try? await self?.manager.load()
+            guard let self else { return }
+            let configuration = try? await self.manager.load()
             let ai = configuration?.ai ?? AIConfiguration()
+            let hasKey = self.secretStore.secret(forAccount: Self.keychainAccount(ai)) != nil
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.endpointField.stringValue = ai.endpointURL ?? ""
                 self.modelField.stringValue = ai.model
-                self.keyEnvField.stringValue = ai.apiKeyEnvironmentVariable ?? ""
+                self.apiKeyField.stringValue = ""
+                self.apiKeyField.placeholderString = hasKey ? "已保存，留空保持不变" : "API Key（留空表示清除）"
                 self.cloudCheckbox.state = ai.cloudEnabled ? .on : .off
-                self.statusLabel.stringValue = "配置从本地加载"
+                self.privacyCheckbox.state = configuration?.privacy.privacyModeEnabled == true ? .on : .off
+                self.statusLabel.stringValue = Self.modeDescription(configuration: ai, secrets: self.secretStore)
             }
         }
     }
@@ -93,19 +102,31 @@ final class SettingsPanelView: NSView {
         let endpoint = rawEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         let endpointValue = endpoint.isEmpty ? nil : endpoint
         let model = modelField.stringValue
-        let keyEnvironment = keyEnvField.stringValue
+        let keyFieldText = apiKeyField.stringValue
+        let shouldClearKey = clearKeyCheckbox.state == .on
         let cloudEnabled = cloudCheckbox.state == .on
 
         Task { [weak self] in
+            guard let self else { return }
             do {
-                _ = try await self?.manager.updateAI(
+                let configuration = try await self.manager.load()
+                if shouldClearKey {
+                    self.secretStore.setSecret(nil, forAccount: Self.keychainAccount(configuration.ai))
+                } else if !keyFieldText.isEmpty {
+                    self.secretStore.setSecret(keyFieldText, forAccount: Self.keychainAccount(configuration.ai))
+                }
+                _ = try await self.manager.updateAI(
                     endpointURL: endpointValue,
                     model: model,
-                    apiKeyEnvironmentVariable: keyEnvironment,
+                    apiKeyEnvironmentVariable: configuration.ai.apiKeyEnvironmentVariable ?? "INPUT_METHOD_AI_API_KEY",
                     cloudEnabled: cloudEnabled
                 )
+                let updated = try await self.manager.updatePrivacy(privacyModeEnabled: self.privacyCheckbox.state == .on)
                 DispatchQueue.main.async { [weak self] in
-                    self?.statusLabel.stringValue = "已保存到本地配置"
+                    guard let self else { return }
+                    self.apiKeyField.stringValue = ""
+                    self.clearKeyCheckbox.state = .off
+                    self.statusLabel.stringValue = "已保存 · \(Self.modeDescription(configuration: updated.ai, secrets: self.secretStore))"
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
@@ -113,5 +134,19 @@ final class SettingsPanelView: NSView {
                 }
             }
         }
+    }
+
+    private static func keychainAccount(_ ai: AIConfiguration) -> String {
+        let name = ai.apiKeyEnvironmentVariable?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name! : "INPUT_METHOD_AI_API_KEY"
+    }
+
+    private static func modeDescription(
+        configuration: AIConfiguration,
+        secrets: any SecretStoring
+    ) -> String {
+        AIServiceFactory.isConfigured(configuration: configuration, secrets: secrets)
+            ? "真实 AI 已就绪"
+            : "当前为 Mock 模式"
     }
 }

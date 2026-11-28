@@ -15,7 +15,7 @@ private let hotkeyEventTapCallback: CGEventTapCallBack = { _, type, event, refco
 public final class HotkeyManager {
     public typealias Handler = (HotkeyAction) -> Void
 
-    private let bindings: [HotkeyBinding]
+    private let comboActions: [HotkeyCombo: HotkeyAction]
     private let handler: Handler
     private let hotzoneEngine = HotzoneEngine(layout: .macOSFloating)
     private var eventTap: CFMachPort?
@@ -26,7 +26,13 @@ public final class HotkeyManager {
         bindings: [HotkeyBinding] = InputConfiguration.default.hotkeys,
         handler: @escaping Handler
     ) {
-        self.bindings = bindings
+        var actions: [HotkeyCombo: HotkeyAction] = [:]
+        for binding in bindings {
+            if let combo = HotkeyCombo.parse(binding.keyCombo) {
+                actions[combo] = binding.action
+            }
+        }
+        self.comboActions = actions
         self.handler = handler
     }
 
@@ -79,7 +85,8 @@ public final class HotkeyManager {
     }
 
     public func action(for keyCombo: String) -> HotkeyAction? {
-        bindings.first { $0.keyCombo == keyCombo }?.action
+        guard let combo = HotkeyCombo.parse(keyCombo) else { return nil }
+        return comboActions[combo]
     }
 
     public func dispatch(_ keyCombo: String) {
@@ -110,30 +117,30 @@ public final class HotkeyManager {
     }
 
     private func handleKeyEvent(_ event: CGEvent) {
-        var parts: [String] = []
+        var modifiers: Set<HotkeyModifier> = []
         let flags = event.flags
-        if flags.contains(.maskControl) { parts.append("ctrl") }
-        if flags.contains(.maskShift) { parts.append("shift") }
-        if flags.contains(.maskAlternate) { parts.append("alt") }
-        if flags.contains(.maskCommand) { parts.append("cmd") }
+        if flags.contains(.maskControl) { modifiers.insert(.control) }
+        if flags.contains(.maskShift) { modifiers.insert(.shift) }
+        if flags.contains(.maskAlternate) { modifiers.insert(.option) }
+        if flags.contains(.maskCommand) { modifiers.insert(.command) }
 
         let rawKeyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        parts.append(keyName(for: UInt16(rawKeyCode)))
-
-        guard let action = action(for: parts.joined(separator: "+")) else { return }
+        let combo = HotkeyCombo(modifiers: modifiers, key: keyName(for: UInt16(rawKeyCode)))
+        guard let action = comboActions[combo] else { return }
         DispatchQueue.main.async { [weak self] in
             self?.handler(action)
         }
     }
 
     private func handleMouseMoved(_ event: CGEvent) {
-        guard let screen = NSScreen.main else { return }
+        let location = event.location
+        let screen = NSScreen.screens.first { $0.frame.contains(location) } ?? NSScreen.main
+        guard let screen else { return }
         let now = Date().timeIntervalSince1970
         guard now - lastEdgeTrigger > 1.0 else { return }
 
         let frame = screen.frame
         guard frame.width > 0, frame.height > 0 else { return }
-        let location = event.location
         let point = Point(
             x: Double((location.x - frame.minX) / frame.width),
             y: Double(1 - (location.y - frame.minY) / frame.height)

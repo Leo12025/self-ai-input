@@ -5,8 +5,11 @@ import InputMethodKit
 public final class InputMethodController: IMKInputController {
     private var composition = ""
     private let inputDelegate = InputMethodDelegate()
-    private let commandRouter = CommandRouter()
-    private let sceneEngine = SceneProfileEngine()
+    private var configuration = InputConfiguration.default
+    private var commandRouter = CommandRouter()
+    private var privacyGuard = PrivacyGuard()
+    private var sceneEngine = SceneProfileEngine()
+    private let pinyinEngine = PinyinEngine()
     private var aiService: any AICommandServicing = MockAIService()
     private let configManager: ConfigManager
     private var candidatesWindow: IMKCandidates?
@@ -24,13 +27,36 @@ public final class InputMethodController: IMKInputController {
         )
         candidatesWindow?.setDismissesAutomatically(false)
 
+        reloadConfiguration()
+    }
+
+    private func reloadConfiguration() {
         Task { [weak self] in
-            guard let configuration = try? await self?.configManager.load() else { return }
-            let service = AIServiceFactory.makeService(configuration: configuration.ai)
+            guard let self else { return }
+            let configuration = (try? await self.configManager.load(forceRefresh: true)) ?? self.configuration
+            let phraseEngine = PhraseEngine(configuration: configuration)
+            let service = AIServiceFactory.makeService(
+                configuration: configuration.ai,
+                secrets: KeychainSecretStore()
+            )
             DispatchQueue.main.async { [weak self] in
-                self?.aiService = service
+                guard let self else { return }
+                self.configuration = configuration
+                self.privacyGuard = PrivacyGuard(configuration: configuration.privacy)
+                self.commandRouter = CommandRouter(
+                    phraseEngine: phraseEngine,
+                    privacyGuard: self.privacyGuard
+                )
+                self.sceneEngine = SceneProfileEngine(profiles: configuration.sceneProfiles)
+                self.aiService = service
+                self.refreshCandidates()
             }
         }
+    }
+
+    public override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        reloadConfiguration()
     }
 
     // MARK: - IMKServerInput
@@ -63,6 +89,10 @@ public final class InputMethodController: IMKInputController {
             commitComposition(self)
             return true
         }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            clearComposition()
+            return true
+        }
         return false
     }
 
@@ -70,23 +100,30 @@ public final class InputMethodController: IMKInputController {
         let source = composition
         guard !source.isEmpty else { return }
 
-        switch commandRouter.route(source) {
+        let fieldType = configuration.privacy.privacyModeEnabled ? "password" : nil
+        switch commandRouter.route(source, fieldType: fieldType) {
         case .ai(let routedCommand):
             let appIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
             let command = sceneEngine.apply(to: routedCommand, appIdentifier: appIdentifier)
             let context = AIContext(text: source, appIdentifier: appIdentifier)
             let service = aiService
             Task { [weak self] in
-                let result = try? await service.run(command, context: context)
-                let text = result?.text ?? source
-                DispatchQueue.main.async { [weak self] in
-                    self?.client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
-                    self?.clearComposition()
+                do {
+                    let result = try await service.run(command, context: context)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.client()?.insertText(result.text, replacementRange: NSMakeRange(NSNotFound, 0))
+                        self?.clearComposition()
+                    }
+                } catch {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.client()?.insertText(source, replacementRange: NSMakeRange(NSNotFound, 0))
+                        self?.clearComposition()
+                    }
                 }
             }
 
         case .phrase(let expansion):
-            client()?.insertText(expansion.text, replacementRange: NSMakeRange(NSNotFound, 0))
+            insertExpansion(expansion.text)
             clearComposition()
 
         case .blocked:
@@ -95,7 +132,8 @@ public final class InputMethodController: IMKInputController {
             clearComposition()
 
         case .plain:
-            client()?.insertText(source, replacementRange: NSMakeRange(NSNotFound, 0))
+            let text = candidateStrings().first ?? source
+            insertExpansion(text)
             clearComposition()
         }
     }
@@ -118,8 +156,17 @@ public final class InputMethodController: IMKInputController {
     @objc(candidateSelected:)
     public override func candidateSelected(_ candidate: NSAttributedString!) {
         guard let text = candidate?.string, !text.isEmpty else { return }
-        client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+        insertExpansion(text)
         clearComposition()
+    }
+
+    private func insertExpansion(_ text: String) {
+        guard text.contains("{cursor}") else {
+            client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+            return
+        }
+        let parts = text.split(separator: "{cursor}", omittingEmptySubsequences: false).map(String.init)
+        client()?.insertText(parts.joined(), replacementRange: NSMakeRange(NSNotFound, 0))
     }
 
     public override func candidateSelectionChanged(_ candidateString: NSAttributedString!) {
@@ -130,9 +177,12 @@ public final class InputMethodController: IMKInputController {
 
     private func candidateStrings() -> [String] {
         guard !composition.isEmpty else { return [] }
-        return InputConfiguration.default.phrases
+        let phraseItems = configuration.phrases
             .filter { $0.isEnabled && $0.keyword.hasPrefix(composition) }
             .map { $0.expansion }
+        let items = phraseItems + pinyinEngine.candidates(for: composition)
+        var seen = Set<String>()
+        return items.filter { seen.insert($0).inserted }
     }
 
     private func refreshCandidates() {
