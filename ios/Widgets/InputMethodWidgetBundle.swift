@@ -49,13 +49,13 @@ struct ShortcutWidgetView: View {
     let entry: ShortcutEntry
 
     var body: some View {
-        Link(destination: URL(string: "inputmethod://settings")!) {
+        Link(destination: entry.shortcut.deepLinkURL) {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: entry.shortcut.symbolName)
                     .font(.title2)
                 Text(entry.shortcut.title)
                     .font(.headline)
-                Text("打开灵犀设置")
+                Text(entry.shortcut.deepLinkSubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
