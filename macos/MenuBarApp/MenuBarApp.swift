@@ -24,13 +24,25 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate {
             store: FileConfigStore(directory: base.appendingPathComponent("InputMethodProduct", isDirectory: true))
         )
         let hotkey = HotkeyManager { [weak self] action in
-            self?.menuController?.handle(action)
+            DispatchQueue.main.async {
+                self?.menuController?.handle(action)
+            }
         }
         let controller = MenuBarController(hotkeyManager: hotkey, configManager: manager)
 
         self.configManager = manager
         self.hotkeyManager = hotkey
         self.menuController = controller
+        // 保留原有权限提示：register() 内部以 prompt=true 调用 AXIsProcessTrustedWithOptions。
         hotkey.register()
+
+        Task { [weak self] in
+            guard let configuration = try? await manager.load(forceRefresh: true) else { return }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hotkeyManager?.updateBindings(configuration.hotkeys)
+                self.hotkeyManager?.setDynamicHotzoneEnabled(configuration.gesture.dynamicHotzoneEnabled)
+            }
+        }
     }
 }

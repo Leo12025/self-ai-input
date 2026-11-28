@@ -15,12 +15,13 @@ private let hotkeyEventTapCallback: CGEventTapCallBack = { _, type, event, refco
 public final class HotkeyManager {
     public typealias Handler = (HotkeyAction) -> Void
 
-    private let comboActions: [HotkeyCombo: HotkeyAction]
+    private var comboActions: [HotkeyCombo: HotkeyAction]
     private let handler: Handler
     private let hotzoneEngine = HotzoneEngine(layout: .macOSFloating)
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var lastEdgeTrigger: TimeInterval = 0
+    private var dynamicHotzoneEnabled = true
 
     public init(
         bindings: [HotkeyBinding] = InputConfiguration.default.hotkeys,
@@ -84,6 +85,22 @@ public final class HotkeyManager {
         runLoopSource = nil
     }
 
+    /// 热键绑定可在设置保存后热更新，无需重建 event tap。
+    public func updateBindings(_ bindings: [HotkeyBinding]) {
+        var actions: [HotkeyCombo: HotkeyAction] = [:]
+        for binding in bindings {
+            if let combo = HotkeyCombo.parse(binding.keyCombo) {
+                actions[combo] = binding.action
+            }
+        }
+        comboActions = actions
+    }
+
+    /// 多屏边缘热区的总开关；关闭后保留热键行为。
+    public func setDynamicHotzoneEnabled(_ enabled: Bool) {
+        dynamicHotzoneEnabled = enabled
+    }
+
     public func action(for keyCombo: String) -> HotkeyAction? {
         guard let combo = HotkeyCombo.parse(keyCombo) else { return nil }
         return comboActions[combo]
@@ -133,6 +150,7 @@ public final class HotkeyManager {
     }
 
     private func handleMouseMoved(_ event: CGEvent) {
+        guard dynamicHotzoneEnabled else { return }
         let location = event.location
         let screen = NSScreen.screens.first { $0.frame.contains(location) } ?? NSScreen.main
         guard let screen else { return }

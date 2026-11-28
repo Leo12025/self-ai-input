@@ -12,13 +12,20 @@ public final class InputMethodController: IMKInputController {
     private let pinyinEngine = PinyinEngine()
     private var aiService: any AICommandServicing = MockAIService()
     private let configManager: ConfigManager
+    private let sessionContextStore = SessionContextStore()
+    private lazy var aiCoordinator = MacAICoordinator(
+        configManager: configManager,
+        sessionContextStore: sessionContextStore
+    )
     private var candidatesWindow: IMKCandidates?
+    private let candidatePanel = CandidatePanelController()
+    private let aiPanel = CandidateAIPanelController()
+    private var refreshToken = 0
+    private var isRunningScript = false
 
     public override init!(server: IMKServer!, delegate: Any!, client: Any!) {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        self.configManager = ConfigManager(
-            store: FileConfigStore(directory: base.appendingPathComponent("InputMethodProduct", isDirectory: true))
+        self.configManager = MacInputSupport.makeConfigManager(
+            sessionContextStore: sessionContextStore
         )
         super.init(server: server, delegate: delegate, client: client)
         candidatesWindow = IMKCandidates(
@@ -27,27 +34,45 @@ public final class InputMethodController: IMKInputController {
         )
         candidatesWindow?.setDismissesAutomatically(false)
 
+        candidatePanel.delegate = self
+        aiPanel.delegate = self
+        aiPanel.executor = { [weak self] command, context in
+            guard let self else { return .failed("输入法会话已结束") }
+            return await self.aiCoordinator.run(
+                command: command,
+                text: context.text,
+                selection: context.selection,
+                precedingText: self.currentContext().precedingText,
+                appIdentifier: context.appIdentifier
+            )
+        }
+
         reloadConfiguration()
+    }
+
+    deinit {
+        candidatePanel.hide()
+        aiPanel.hide()
     }
 
     private func reloadConfiguration() {
         Task { [weak self] in
             guard let self else { return }
-            let configuration = (try? await self.configManager.load(forceRefresh: true)) ?? self.configuration
+            let configuration = await self.aiCoordinator.configuration(forceRefresh: true)
             let phraseEngine = PhraseEngine(configuration: configuration)
             let service = AIServiceFactory.makeService(
                 configuration: configuration.ai,
-                secrets: KeychainSecretStore()
+                secrets: MacInputSupport.secretStore
             )
+            let guardRail = PrivacyGuard(configuration: configuration.privacy)
+            let router = CommandRouter(phraseEngine: phraseEngine, privacyGuard: guardRail)
+            let scene = SceneProfileEngine(profiles: configuration.sceneProfiles)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.configuration = configuration
-                self.privacyGuard = PrivacyGuard(configuration: configuration.privacy)
-                self.commandRouter = CommandRouter(
-                    phraseEngine: phraseEngine,
-                    privacyGuard: self.privacyGuard
-                )
-                self.sceneEngine = SceneProfileEngine(profiles: configuration.sceneProfiles)
+                self.privacyGuard = guardRail
+                self.commandRouter = router
+                self.sceneEngine = scene
                 self.aiService = service
                 self.refreshCandidates()
             }
@@ -59,6 +84,12 @@ public final class InputMethodController: IMKInputController {
         reloadConfiguration()
     }
 
+    public override func deactivateServer(_ sender: Any!) {
+        candidatePanel.hide()
+        aiPanel.hide()
+        super.deactivateServer(sender)
+    }
+
     // MARK: - IMKServerInput
 
     public override func inputText(_ text: String!, client: Any!) -> Bool {
@@ -68,15 +99,53 @@ public final class InputMethodController: IMKInputController {
             deleteBackward()
             return true
         }
-        if text == " " || text == "\r" || text == "\n" {
+        if text == " " || text == "\t" {
+            return handleDelimiter(text)
+        }
+        if text == "\r" || text == "\n" {
             commitComposition(self)
             return true
         }
 
         composition.append(text)
+        candidatePanel.clearStatus()
         updateMarkedText()
         refreshCandidates()
         return true
+    }
+
+    /// 方向键/Enter/Esc/Tab 由自绘面板处理，其余交回 IMK 默认流程。
+    public override func handle(_ event: NSEvent, client clientObject: Any!) -> Bool {
+        guard candidatePanel.isVisible, !composition.isEmpty else {
+            return super.handle(event, client: clientObject)
+        }
+        switch event.keyCode {
+        case 125: // ↓
+            candidatePanel.moveSelection(1)
+            return true
+        case 126: // ↑：首行继续上拉展开完整候选
+            if candidatePanel.currentCandidates.count > 5 {
+                candidatePanel.expandToFullList()
+            } else {
+                candidatePanel.moveSelection(-1)
+            }
+            return true
+        case 123: // ←：等价于候选左滑“更多”
+            candidatePanel.showMore()
+            return true
+        case 36, 76:
+            candidatePanel.selectCurrent()
+            return true
+        case 53:
+            candidatePanel.cancel()
+            clearComposition()
+            return true
+        case 48:
+            candidatePanel.showMore()
+            return true
+        default:
+            return super.handle(event, client: clientObject)
+        }
     }
 
     public override func didCommand(by selector: Selector!, client: Any!) -> Bool {
@@ -100,25 +169,54 @@ public final class InputMethodController: IMKInputController {
         let source = composition
         guard !source.isEmpty else { return }
 
-        let fieldType = configuration.privacy.privacyModeEnabled ? "password" : nil
-        switch commandRouter.route(source, fieldType: fieldType) {
+        let snapshot = currentContext()
+        if runScriptIfNeeded(source, snapshot: snapshot) { return }
+        var detectedFieldType = aiCoordinator.detectFieldType(
+            text: source,
+            precedingText: snapshot.precedingText,
+            appIdentifier: snapshot.appIdentifier
+        )
+        if configuration.privacy.privacyModeEnabled { detectedFieldType = "password" }
+        let decision = privacyGuard.canUseCloud(
+            text: source,
+            fieldType: detectedFieldType,
+            detectedFieldType: detectedFieldType
+        )
+        let route = commandRouter.route(source, fieldType: detectedFieldType)
+
+        switch route {
         case .ai(let routedCommand):
-            let appIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-            let command = sceneEngine.apply(to: routedCommand, appIdentifier: appIdentifier)
-            let context = AIContext(text: source, appIdentifier: appIdentifier)
-            let service = aiService
+            if !decision.allowed, let category = decision.blockedCategory {
+                showBlocked(category)
+                insertExpansion(source)
+                clearComposition()
+                return
+            }
+            let command = sceneEngine.apply(to: routedCommand, appIdentifier: snapshot.appIdentifier)
+            let coordinator = aiCoordinator
             Task { [weak self] in
-                do {
-                    let result = try await service.run(command, context: context)
-                    DispatchQueue.main.async { [weak self] in
-                        self?.client()?.insertText(result.text, replacementRange: NSMakeRange(NSNotFound, 0))
-                        self?.clearComposition()
+                let outcome = await coordinator.run(
+                    command: command,
+                    text: source,
+                    selection: snapshot.selectedText,
+                    precedingText: snapshot.precedingText,
+                    appIdentifier: snapshot.appIdentifier
+                )
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    switch outcome {
+                    case .success(let result, let usedFallback):
+                        self.insertExpansion(result.text)
+                        if usedFallback {
+                            self.candidatePanel.setStatus("本地后备结果（离线）")
+                        }
+                    case .blocked(let category):
+                        self.showBlocked(category)
+                        self.insertExpansion(source)
+                    case .failed:
+                        self.insertExpansion(source)
                     }
-                } catch {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.client()?.insertText(source, replacementRange: NSMakeRange(NSNotFound, 0))
-                        self?.clearComposition()
-                    }
+                    self.clearComposition()
                 }
             }
 
@@ -126,13 +224,17 @@ public final class InputMethodController: IMKInputController {
             insertExpansion(expansion.text)
             clearComposition()
 
-        case .blocked:
+        case .blocked(let category):
+            showBlocked(category)
             // 敏感字段不做云端处理，直接上屏原文，避免把 AI 内容写入密码框。
-            client()?.insertText(source, replacementRange: NSMakeRange(NSNotFound, 0))
+            insertExpansion(source)
             clearComposition()
 
         case .plain:
-            let text = candidateStrings().first ?? source
+            let text = candidatePanel.selectedCandidate
+                ?? candidateStrings().first
+                ?? source
+            recordSelection(text, pinyin: source)
             insertExpansion(text)
             clearComposition()
         }
@@ -146,34 +248,107 @@ public final class InputMethodController: IMKInputController {
         NSAttributedString(string: composition)
     }
 
+    /// 兼容旧调用方：IMKCandidates 数据仍然同步更新。
     @objc(candidates:)
     public override func candidates(_ sender: Any!) -> [Any]! {
         let items = candidateStrings()
         candidatesWindow?.setCandidateData(items)
+        candidatesWindow?.show(kIMKSingleRowSteppingCandidatePanel)
         return items
     }
 
     @objc(candidateSelected:)
     public override func candidateSelected(_ candidate: NSAttributedString!) {
         guard let text = candidate?.string, !text.isEmpty else { return }
+        recordSelection(text, pinyin: composition)
         insertExpansion(text)
         clearComposition()
     }
 
-    private func insertExpansion(_ text: String) {
-        guard text.contains("{cursor}") else {
-            client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
-            return
-        }
-        let parts = text.split(separator: "{cursor}", omittingEmptySubsequences: false).map(String.init)
-        client()?.insertText(parts.joined(), replacementRange: NSMakeRange(NSNotFound, 0))
-    }
-
     public override func candidateSelectionChanged(_ candidateString: NSAttributedString!) {
-        // 候选高亮变化暂不需要额外处理。
+        // IMKCandidates 的兼容回调：自绘面板自行维护高亮，这里不重复处理。
+        _ = candidateString
     }
 
     // MARK: - Private
+
+    private func currentContext() -> MacInputContext {
+        var snapshot = currentMacInputContext(client: client())
+        if snapshot.appIdentifier == nil {
+            snapshot.appIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
+        return snapshot
+    }
+
+    private func handleDelimiter(_ delimiter: String) -> Bool {
+        let phraseEngine = PhraseEngine(configuration: configuration)
+        var buffer = CompositionBuffer(text: composition, phraseEngine: phraseEngine)
+        if let expansion = buffer.commitOrAppend(delimiter: delimiter) {
+            insertExpansion(expansion.text)
+            composition = ""
+            updateMarkedText()
+            refreshCandidates()
+            return true
+        }
+        commitComposition(self)
+        client()?.insertText(delimiter, replacementRange: NSMakeRange(NSNotFound, 0))
+        return true
+    }
+
+    /// 命中已启用脚本时接管本次提交，按 ScriptResult.actionHints 执行平台动作。
+    private func runScriptIfNeeded(_ source: String, snapshot: MacInputContext) -> Bool {
+        guard !isRunningScript else { return false }
+        guard let script = configuration.scripts.first(where: {
+            $0.isEnabled && !$0.trigger.isEmpty && source.hasSuffix($0.trigger)
+        }) else { return false }
+
+        isRunningScript = true
+        clearComposition()
+        let service = MacCoordinatorAIService(
+            coordinator: aiCoordinator,
+            text: source,
+            selection: snapshot.selectedText,
+            precedingText: snapshot.precedingText,
+            appIdentifier: snapshot.appIdentifier
+        )
+        let context = AIContext(
+            text: source,
+            selection: snapshot.selectedText,
+            appIdentifier: snapshot.appIdentifier,
+            tone: sceneEngine.profile(for: snapshot.appIdentifier).tone
+        )
+        Task { [weak self] in
+            do {
+                let results = try await ScriptEngine().run(script, context: context, aiService: service)
+                DispatchQueue.main.async { self?.applyScriptResults(results, source: source) }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.isRunningScript = false
+                    self.candidatePanel.setStatus("脚本执行失败：\(error.localizedDescription)")
+                }
+            }
+        }
+        return true
+    }
+
+    private func applyScriptResults(_ results: [ScriptResult], source: String) {
+        for result in results {
+            if result.isNextField {
+                client()?.insertText("\n", replacementRange: NSMakeRange(NSNotFound, 0))
+            }
+            if result.isCopy {
+                MacClipboard.copy(result.text.isEmpty ? source : result.text)
+            }
+            if result.isClearContext {
+                Task { [weak self] in await self?.aiCoordinator.clearSessionContext() }
+            }
+            if !result.text.isEmpty && (result.actionHints.isEmpty || result.actionHints.contains(.insert)) {
+                client()?.insertText(result.text, replacementRange: NSMakeRange(NSNotFound, 0))
+            }
+        }
+        isRunningScript = false
+    }
 
     private func candidateStrings() -> [String] {
         guard !composition.isEmpty else { return [] }
@@ -185,14 +360,99 @@ public final class InputMethodController: IMKInputController {
         return items.filter { seen.insert($0).inserted }
     }
 
-    private func refreshCandidates() {
-        let items = candidateStrings()
-        candidatesWindow?.setCandidateData(items)
-        if items.isEmpty {
-            candidatesWindow?.hide()
-        } else {
-            candidatesWindow?.show()
+    /// 上下文感知候选：个人词频重排 + 云端词典（通过隐私检测后才查询）。
+    private func personalizedCandidates() async -> [String] {
+        guard !composition.isEmpty else { return [] }
+        let snapshot = currentContext()
+        let context = PinyinContext(
+            precedingText: snapshot.precedingText,
+            appIdentifier: snapshot.appIdentifier
+        )
+        var frequency: [String: Double]?
+        if configuration.userDictionary.personalFrequencyEnabled {
+            frequency = await MacInputSupport.userDictionary.frequencyMap(for: composition)
         }
+        var items = configuration.phrases
+            .filter { $0.isEnabled && $0.keyword.hasPrefix(composition) }
+            .map { $0.expansion }
+        items += pinyinEngine.candidates(
+            for: composition,
+            context: context,
+            userDictionary: frequency
+        )
+
+        if configuration.cloudDictionary.enabled {
+            var detected = aiCoordinator.detectFieldType(
+                text: composition,
+                precedingText: snapshot.precedingText,
+                appIdentifier: snapshot.appIdentifier
+            )
+            if configuration.privacy.privacyModeEnabled { detected = "password" }
+            let decision = privacyGuard.canUseCloud(
+                text: composition,
+                fieldType: detected,
+                detectedFieldType: detected
+            )
+            if !decision.allowed, let category = decision.blockedCategory {
+                showBlocked(category)
+            } else if let endpoint = configuration.cloudDictionary.endpointURL, !endpoint.isEmpty {
+                let client = CloudDictionaryClient(endpointURL: endpoint)
+                let remote = await client.candidates(for: composition)
+                items += remote
+            }
+        }
+
+        var seen = Set<String>()
+        return items.filter { seen.insert($0).inserted }
+    }
+
+    private func refreshCandidates() {
+        refreshToken += 1
+        let token = refreshToken
+        Task { [weak self] in
+            guard let self else { return }
+            let items = await self.personalizedCandidates()
+            guard token == self.refreshToken else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let strongSelf = self, !strongSelf.composition.isEmpty else {
+                    self?.candidatePanel.hide()
+                    return
+                }
+                strongSelf.candidatesWindow?.setCandidateData(items)
+                if items.isEmpty {
+                    strongSelf.candidatePanel.hide()
+                    strongSelf.candidatesWindow?.hide()
+                } else {
+                    strongSelf.candidatePanel.update(items)
+                    let caret = strongSelf.client()?.firstRect(
+                        forCharacterRange: NSMakeRange(0, 0),
+                        actualRange: nil
+                    )
+                    strongSelf.candidatePanel.show(at: caret)
+                }
+            }
+        }
+    }
+
+    private func recordSelection(_ candidate: String, pinyin: String) {
+        guard configuration.userDictionary.learningEnabled else { return }
+        Task {
+            await MacInputSupport.userDictionary.recordSelection(pinyin: pinyin, candidate: candidate)
+        }
+    }
+
+    private func showBlocked(_ category: SensitiveCategory) {
+        candidatePanel.setStatus(aiCoordinator.postBlocked(category))
+        MacHaptics.tap(enabled: configuration.gesture.hapticsEnabled)
+    }
+
+    private func insertExpansion(_ text: String) {
+        guard text.contains("{cursor}") else {
+            client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+            return
+        }
+        let parts = text.split(separator: "{cursor}", omittingEmptySubsequences: false).map(String.init)
+        client()?.insertText(parts.joined(), replacementRange: NSMakeRange(NSNotFound, 0))
     }
 
     private func deleteBackward() {
@@ -213,6 +473,8 @@ public final class InputMethodController: IMKInputController {
 
     private func clearComposition() {
         composition = ""
+        candidatePanel.clearStatus()
+        candidatePanel.hide()
         candidatesWindow?.hide()
         client()?.setMarkedText(
             "" as NSString,
@@ -220,5 +482,109 @@ public final class InputMethodController: IMKInputController {
             replacementRange: NSMakeRange(NSNotFound, 0)
         )
         updateComposition()
+    }
+}
+
+// MARK: - CandidatePanelDelegate
+
+extension InputMethodController: CandidatePanelDelegate {
+    public func candidatePanel(_ panel: CandidatePanelController, didSelect candidate: String, at index: Int) {
+        recordSelection(candidate, pinyin: composition)
+        MacHaptics.tap(enabled: configuration.gesture.hapticsEnabled)
+        insertExpansion(candidate)
+        clearComposition()
+    }
+
+    public func candidatePanel(_ panel: CandidatePanelController, didRequestAI action: CandidateAIAction, for candidate: String) {
+        switch action {
+        case .copy:
+            MacClipboard.copy(candidate)
+            panel.setStatus("已复制：\(candidate)")
+        case .regenerate:
+            aiPanel.show(query: "=请重新生成这条内容的不同版本：\(candidate)", source: candidate)
+        case .polish, .translate, .reply:
+            let command: AICommand
+            switch action {
+            case .polish: command = .polish(candidate)
+            case .translate: command = .translate(candidate)
+            case .reply: command = .reply(candidate, tone: .concise)
+            default: return
+            }
+            let snapshot = currentContext()
+            let coordinator = aiCoordinator
+            panel.setStatus("AI 处理中…")
+            Task { [weak self] in
+                let outcome = await coordinator.run(
+                    command: command,
+                    text: candidate,
+                    selection: nil,
+                    precedingText: snapshot.precedingText,
+                    appIdentifier: snapshot.appIdentifier
+                )
+                DispatchQueue.main.async {
+                    switch outcome {
+                    case .success(let result, let usedFallback):
+                        panel.setStatus(usedFallback ? "本地后备结果（离线）" : "AI 结果已就绪")
+                        self?.aiPanel.present(
+                            result: result,
+                            status: usedFallback ? "本地后备结果（离线）" : nil
+                        )
+                        self?.aiPanel.show(source: candidate)
+                    case .blocked(let category):
+                        panel.setStatus("隐私拦截：\(MacAICoordinator.categoryTitle(category))")
+                    case .failed(let message):
+                        panel.setStatus("AI 失败：\(message)")
+                    }
+                }
+            }
+        }
+    }
+
+    public func candidatePanelDidRequestMore(_ panel: CandidatePanelController) {
+        MacHaptics.tap(enabled: configuration.gesture.hapticsEnabled)
+    }
+
+    public func candidatePanelDidRequestAIPanel(_ panel: CandidatePanelController) {
+        let source = panel.selectedCandidate ?? composition
+        aiPanel.show(query: nil, source: source)
+    }
+
+    public func candidatePanelDidCancel(_ panel: CandidatePanelController) {
+        clearComposition()
+    }
+
+    public func candidatePanel(_ panel: CandidatePanelController, didHighlight candidate: String) {
+        // 高亮仅更新自绘面板；IMKCandidates 的选择变化仍由系统回调兼容处理。
+    }
+}
+
+// MARK: - CandidateAIPanelDelegate
+
+extension InputMethodController: CandidateAIPanelDelegate {
+    public func candidateAIPanel(_ panel: CandidateAIPanelController, apply text: String, replaceSelection: Bool) {
+        guard !text.isEmpty else { return }
+        if replaceSelection {
+            let snapshot = currentContext()
+            if let range = client()?.selectedRange(), range.length > 0 {
+                client()?.insertText(text, replacementRange: range)
+            } else if !composition.isEmpty {
+                client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+                clearComposition()
+            } else {
+                _ = snapshot
+                client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+            }
+        } else {
+            client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
+        }
+    }
+
+    public func candidateAIPanel(_ panel: CandidateAIPanelController, copy text: String) {
+        MacClipboard.copy(text)
+        candidatePanel.setStatus("AI 结果已复制")
+    }
+
+    public func candidateAIPanelDidCancel(_ panel: CandidateAIPanelController) {
+        // 结果面板关闭不影响当前拼音组合。
     }
 }
