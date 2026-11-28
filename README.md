@@ -1,13 +1,13 @@
 # 灵犀输入法（Lingxi，macOS + iOS）
 
-灵犀（Lingxi）是在《输入法开发文档.md》第 6 章工程骨架上继续完成的双端输入法：内置全拼词库、中文候选、短语展开、手势热区与本地/云端 AI 命令。
+灵犀（Lingxi）是在《输入法开发文档.md》第 6 章工程骨架上继续完成的双端输入法：内置全拼词库与个人词库、上下文重排、短语/正则/脚本、手势热区、自绘候选与 AI 面板、隐私脱敏与本地/云端 AI 命令。
 
 ## 结构
 
-- `Sources/InputCore`：纯 Swift 共享内核（短语展开、拼音候选、输入缓冲、手势状态机、几何热区与热键解析、AI 命令与 HTTP 客户端、命令路由、场景配置、隐私过滤、配置管理与持久化、Keychain 抽象），不依赖 AppKit/UIKit。
-- `Tests/InputCoreTests`：内核单元测试（63 项）。
-- `macos/`：macOS 输入法（InputMethodKit 事件链、组合文本、候选窗、上屏）、菜单栏宿主 App（权限引导、设置、AI 开关、隐私模式、CGEventTap 全局热键与屏幕边缘热区）、可保存配置的设置界面。
-- `ios/`：iOS 容器 App（App Group 配置持久化、URL 入口）、键盘扩展（按键视图、可点击拼音候选条、长按变体、空格触控板、选区 AI）、分享扩展（接收文本 → AI → 展示结果）、WidgetKit 小组件。
+- `Sources/InputCore`：纯 Swift 共享内核（拼音与个人词库、上下文重排、云词库客户端、短语/正则/变量/脚本与四格式导入、输入缓冲、手势状态机、几何热区与热键解析、AI 命令/多模型/会话上下文/脱敏/本地回退、命令路由、场景配置、隐私检测、配置管理与持久化、Keychain 抽象），不依赖 AppKit/UIKit。
+- `Tests/InputCoreTests`：内核单元测试（88 项）。
+- `macos/`：macOS 输入法（InputMethodKit 事件链、组合文本、自绘候选面板、上屏）、菜单栏宿主 App（权限引导与降级、设置、AI 侧栏、选区工具条、隐私模式、CGEventTap 全局热键与多屏边缘热区）、可保存配置的设置界面。
+- `ios/`：iOS 容器 App（App Group 配置持久化、引导、URL 入口、短语/脚本/AI/手势设置）、键盘扩展（候选条与完整候选浮层、AI 二级菜单、个人词库、快捷输入、长按变体、QuickPath、空格触控板、iPad 布局、选区 AI）、分享扩展（接收文本 → AI → 展示结果）、WidgetKit 小组件。
 - `shared/`：双端共享资源与配置说明。
 
 `InputMethodProduct.xcodeproj` 由 `scripts/generate_xcodeproj.py` 生成，包含 7 个 target：`InputMethod`（macOS 输入法 bundle）、`InputMethodSettings`、`MenuBarApp`（LSUIElement 菜单栏宿主）、`InputMethodContainer`、`KeyboardExtension`、`ShareExtension`、`WidgetExtension`。容器 App 的 `Embed App Extensions` 阶段会嵌入键盘、分享、小组件三个 `.appex`。各 target 直接编译 `InputCore` 源码，不依赖 SwiftPM 解析。
@@ -79,7 +79,8 @@ python3 scripts/generate_xcodeproj.py
 
 ## 已知限制
 
-- 拼音候选基于内置 Rime `pinyin_simp` 词库（38,999 个拼音键、65,125 条候选），支持声调与 ü 归一化、音节切分、词组优先和模糊音回退；macOS 使用 `IMKCandidates`，iOS 使用可点击候选条。词库来源与 Apache-2.0 许可声明写在 `Sources/InputCore/Pinyin/PinyinDictionaryData.swift` 文件头。
-- 候选中的 `{cursor}` 标记会被引擎移除，但当前不会把光标精确移动到该位置。
-- `shared/README.md` 中旧的 iCloud/CloudKit 说法已不适用：当前版本没有 iCloud 同步。
-- 配置只在设置保存、输入法激活、键盘出现时重新加载，没有文件监听或 IPC 强同步。
+- 内置 Rime `pinyin_simp` 词库（38,999 个拼音键、65,125 条候选），叠加用户词库、选择学习、个人稳定词频、上下文重排和可选云词库；词库来源与 Apache-2.0 许可声明写在 `Sources/InputCore/Pinyin/PinyinDictionaryData.swift` 文件头。
+- iOS 键盘扩展没有公开 API 获取宿主 App Bundle ID 或精确选区范围：场景检测使用文本上下文，选区替换按记录的源文本长度回删；键盘区外系统边缘手势和“跳到下一输入框”只能用 UIKit 可行行为近似替代。
+- macOS 全局热键、屏幕边缘 AI 侧栏与选区工具条依赖辅助功能权限；被拒绝时通过菜单栏入口降级。不同宿主 App 对 IMK 事件转发程度不一致，保留 `IMKCandidates` 兼容路径。
+- 四格式导入器覆盖常见写法，但无法保证所有厂商变体；本地 AI 回退是确定性规则引擎，不是训练模型。云词库与多模型需要用户提供端点。
+- 当前版本没有 iCloud/CloudKit 同步；配置在设置保存、输入法激活、键盘出现时重新加载，没有文件监听或 IPC 强同步。真机 iOS 构建仍受免费团队 App ID/描述文件配额限制。
