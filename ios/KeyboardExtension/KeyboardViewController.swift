@@ -2,12 +2,15 @@ import UIKit
 
 /// iOS 键盘扩展：候选提示、按键视图、长按变体与空格触控板。
 public final class KeyboardViewController: UIInputViewController {
+    private var configuration = InputConfiguration.default
     private var composition = CompositionBuffer()
-    private let hotzoneEngine = HotzoneEngine(layout: .iPhonePortrait)
+    private var hotzoneEngine = HotzoneEngine(layout: .iPhonePortrait)
     private var gestureMachine = GestureStateMachine()
-    private let commandRouter = CommandRouter()
-    private let privacyGuard = PrivacyGuard()
+    private var commandRouter = CommandRouter()
+    private var privacyGuard = PrivacyGuard()
+    private var sceneEngine = SceneProfileEngine()
     private var aiService: any AICommandServicing = MockAIService()
+    private let pinyinEngine = PinyinEngine()
     private lazy var configManager: ConfigManager = {
         let fallback = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -16,6 +19,10 @@ public final class KeyboardViewController: UIInputViewController {
     }()
 
     private let suggestionLabel = UILabel()
+    private let candidateScrollView = UIScrollView()
+    private let candidateStackView = UIStackView()
+    private var candidateButtons: [UIButton] = []
+    private var currentCandidates: [String] = []
     private let aiButton = UIButton(type: .system)
     private let keysContainer = UIView()
     private let trackpadView = UIView()
@@ -31,11 +38,40 @@ public final class KeyboardViewController: UIInputViewController {
         buildUI()
         updateSuggestions()
 
+        reloadConfiguration()
+    }
+
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reloadConfiguration()
+    }
+
+    private func reloadConfiguration() {
         Task { [weak self] in
-            guard let configuration = try? await self?.configManager.load() else { return }
-            let service = AIServiceFactory.makeService(configuration: configuration.ai)
+            guard let self else { return }
+            let configuration = (try? await self.configManager.load(forceRefresh: true)) ?? self.configuration
+            let phraseEngine = PhraseEngine(configuration: configuration)
+            let service = AIServiceFactory.makeService(
+                configuration: configuration.ai,
+                secrets: KeychainSecretStore(accessGroup: AppGroup.keychainAccessGroup)
+            )
             DispatchQueue.main.async { [weak self] in
-                self?.aiService = service
+                guard let self else { return }
+                self.configuration = configuration
+                self.composition = CompositionBuffer(phraseEngine: phraseEngine)
+                self.gestureMachine = GestureStateMachine(configuration: configuration.gesture)
+                self.hotzoneEngine = HotzoneEngine(
+                    layout: .iPhonePortrait,
+                    dynamicHotzoneEnabled: configuration.gesture.dynamicHotzoneEnabled
+                )
+                self.privacyGuard = PrivacyGuard(configuration: configuration.privacy)
+                self.commandRouter = CommandRouter(
+                    phraseEngine: phraseEngine,
+                    privacyGuard: self.privacyGuard
+                )
+                self.sceneEngine = SceneProfileEngine(profiles: configuration.sceneProfiles)
+                self.aiService = service
+                self.updateSuggestions()
             }
         }
     }
@@ -50,6 +86,17 @@ public final class KeyboardViewController: UIInputViewController {
         suggestionLabel.textColor = .secondaryLabel
         suggestionLabel.textAlignment = .center
         view.addSubview(suggestionLabel)
+
+        candidateScrollView.translatesAutoresizingMaskIntoConstraints = false
+        candidateScrollView.showsHorizontalScrollIndicator = false
+        candidateScrollView.isHidden = true
+        view.addSubview(candidateScrollView)
+
+        candidateStackView.axis = .horizontal
+        candidateStackView.alignment = .center
+        candidateStackView.spacing = 10
+        candidateStackView.translatesAutoresizingMaskIntoConstraints = false
+        candidateScrollView.addSubview(candidateStackView)
 
         aiButton.translatesAutoresizingMaskIntoConstraints = false
         aiButton.setTitle("AI", for: .normal)
@@ -77,6 +124,17 @@ public final class KeyboardViewController: UIInputViewController {
             suggestionLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             suggestionLabel.trailingAnchor.constraint(equalTo: aiButton.leadingAnchor, constant: -4),
             suggestionLabel.heightAnchor.constraint(equalToConstant: 26),
+
+            candidateScrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
+            candidateScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            candidateScrollView.trailingAnchor.constraint(equalTo: aiButton.leadingAnchor, constant: -4),
+            candidateScrollView.heightAnchor.constraint(equalToConstant: 26),
+
+            candidateStackView.topAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.topAnchor),
+            candidateStackView.leadingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.leadingAnchor),
+            candidateStackView.trailingAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.trailingAnchor),
+            candidateStackView.bottomAnchor.constraint(equalTo: candidateScrollView.contentLayoutGuide.bottomAnchor),
+            candidateStackView.heightAnchor.constraint(equalTo: candidateScrollView.frameLayoutGuide.heightAnchor),
 
             aiButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
             aiButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
@@ -197,6 +255,10 @@ public final class KeyboardViewController: UIInputViewController {
                 return
             }
             lastSpaceTap = now
+            if !composition.text.isEmpty, let candidate = currentCandidates.first {
+                insertCandidate(candidate)
+                return
+            }
         }
 
         let zone: HotZone
@@ -253,35 +315,42 @@ public final class KeyboardViewController: UIInputViewController {
     @objc private func aiButtonTapped() {
         let source = (isSelection ? textDocumentProxy.selectedText : nil) ?? composition.text
         guard !source.isEmpty else {
-            suggestionLabel.text = "没有可处理的文本"
+            showStatus("没有可处理的文本")
             return
         }
 
-        let decision = privacyGuard.canUseCloud(text: source)
+        let fieldType = configuration.privacy.privacyModeEnabled ? "password" : nil
+        let decision = privacyGuard.canUseCloud(text: source, fieldType: fieldType)
         guard decision.allowed else {
-            suggestionLabel.text = "敏感内容已禁用云端 AI"
+            showStatus("敏感内容已禁用云端 AI")
             return
         }
 
-        guard let command = commandRouter.route("/润色 \(source)").aiCommand else {
-            suggestionLabel.text = "无法生成 AI 命令"
+        guard let routed = commandRouter.route("/润色 \(source)", fieldType: fieldType).aiCommand else {
+            showStatus("无法生成 AI 命令")
             return
         }
+        let command = sceneEngine.apply(to: routed, appIdentifier: nil)
 
         let service = aiService
         let usesSelection = isSelection
         let context = AIContext(text: source, selection: usesSelection ? source : nil)
         Task { [weak self] in
-            let result = try? await service.run(command, context: context)
-            let text = result?.text ?? source
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.textDocumentProxy.insertText(text)
-                if !usesSelection {
-                    self.composition.clear()
+            do {
+                let result = try await service.run(command, context: context)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.replaceText(source, with: result.text, usesSelection: usesSelection)
+                    self.showStatus(result.suggestions.first ?? "AI 已处理")
+                    self.finishAI()
                 }
-                self.isSelection = false
-                self.updateSuggestions()
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.replaceText(source, with: source, usesSelection: usesSelection)
+                    self.showStatus("AI 请求失败，已保留原文")
+                    self.finishAI()
+                }
             }
         }
     }
@@ -296,7 +365,7 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func trackpadTapped() {
-        guard !isSelection else { return }
+        guard isTrackpad, !isSelection else { return }
         exitTrackpad()
     }
 
@@ -327,8 +396,24 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     public func commitComposition() {
+        if let candidate = currentCandidates.first {
+            insertCandidate(candidate)
+            return
+        }
         guard let result = composition.commit() else { return }
         textDocumentProxy.insertText(result.text)
+        updateSuggestions()
+    }
+
+    @objc private func candidateTapped(_ button: UIButton) {
+        guard currentCandidates.indices.contains(button.tag) else { return }
+        insertCandidate(currentCandidates[button.tag])
+    }
+
+    private func insertCandidate(_ candidate: String) {
+        let parts = candidate.split(separator: "{cursor}", omittingEmptySubsequences: false).map(String.init)
+        textDocumentProxy.insertText(parts.joined())
+        composition.clear()
         updateSuggestions()
     }
 
@@ -339,27 +424,99 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     private func apply(_ action: GestureAction) {
-        if case .input(let string) = action, string == ". " {
-            textDocumentProxy.insertText(string)
-            return
+        switch action {
+        case .input(let string):
+            if string == ". " {
+                textDocumentProxy.insertText(string)
+            } else {
+                composition.append(string)
+            }
+        case .deleteBackward, .clearComposition:
+            _ = composition.handle(action)
+        case .uppercaseNext:
+            isShifted = true
+            refreshKeyTitles()
+        case .capsLock:
+            isShifted.toggle()
+            refreshKeyTitles()
+        case .variantPanel(let key):
+            if let button = letterButtons.first(where: { $0.accessibilityIdentifier == key }) {
+                showVariantPopup(for: key, from: button)
+            }
+        case .trackpad:
+            enterTrackpad()
+        case .selection:
+            isSelection = true
+            trackpadLabel.text = "选区模式 · 点击 AI 处理选中文本"
+            aiButton.isHidden = false
+        case .aiPanel:
+            aiButtonTapped()
+        case .cursorMove(let dx, _):
+            textDocumentProxy.adjustTextPosition(byCharacterOffset: Int(dx / 18))
+        case .none:
+            break
         }
-        if let result = composition.handle(action) {
+        if let result = composition.commit() {
             textDocumentProxy.insertText(result.text)
             composition.clear()
         }
+        updateSuggestions()
+    }
+
+    private func replaceText(_ original: String, with replacement: String, usesSelection: Bool) {
+        if usesSelection {
+            for _ in 0..<original.count { textDocumentProxy.deleteBackward() }
+        }
+        textDocumentProxy.insertText(replacement)
+        if !usesSelection { composition.clear() }
+    }
+
+    private func finishAI() {
+        isSelection = false
+        updateSuggestions()
+    }
+
+    private func showStatus(_ text: String) {
+        currentCandidates = []
+        candidateScrollView.isHidden = true
+        suggestionLabel.isHidden = false
+        suggestionLabel.text = text
     }
 
     private func updateSuggestions() {
         let text = composition.text
         guard !text.isEmpty else {
-            suggestionLabel.text = "长按空格进入触控板 · 长按候选调用 AI"
+            showStatus("长按空格进入触控板 · 长按候选调用 AI")
             return
         }
-        let matches = InputConfiguration.default.phrases
+
+        let phraseCandidates = configuration.phrases
             .filter { $0.isEnabled && $0.keyword.hasPrefix(text) }
-            .prefix(3)
             .map { $0.expansion }
-        suggestionLabel.text = matches.isEmpty ? "继续输入，或按换行上屏" : matches.joined(separator: "  |  ")
+        let allCandidates = phraseCandidates + pinyinEngine.candidates(for: text)
+        var seen = Set<String>()
+        let unique = allCandidates.filter { seen.insert($0).inserted }
+
+        guard !unique.isEmpty else {
+            showStatus("继续输入，或按换行上屏")
+            return
+        }
+
+        currentCandidates = Array(unique.prefix(8))
+        candidateButtons.forEach { $0.removeFromSuperview() }
+        candidateButtons = currentCandidates.enumerated().map { index, candidate in
+            let button = UIButton(type: .system)
+            button.setTitle(candidate, for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 14, weight: index == 0 ? .semibold : .regular)
+            button.setTitleColor(index == 0 ? .label : .secondaryLabel, for: .normal)
+            button.tag = index
+            button.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+            candidateStackView.addArrangedSubview(button)
+            return button
+        }
+        suggestionLabel.isHidden = true
+        candidateScrollView.isHidden = false
+        candidateScrollView.contentOffset = .zero
     }
 
     private func refreshKeyTitles() {

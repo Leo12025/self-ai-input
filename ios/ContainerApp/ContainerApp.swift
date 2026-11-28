@@ -8,6 +8,9 @@ public struct ContainerApp: App {
     public var body: some Scene {
         WindowGroup {
             ContainerRootView()
+                .onOpenURL { _ in
+                    // 小组件快捷入口直接打开设置页，根视图即设置页。
+                }
         }
     }
 }
