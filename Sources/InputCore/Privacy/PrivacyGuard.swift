@@ -17,6 +17,21 @@ public struct PrivacyGuard: Sendable {
         self.configuration = configuration
     }
 
+    /// 带自动检测结果的新重载：显式 fieldType 优先，检测到的类型按配置类别阻断。
+    public func canUseCloud(
+        text: String,
+        fieldType: String?,
+        detectedFieldType: String?
+    ) -> PrivacyDecision {
+        if configuration.sensitiveFieldProtection,
+           let detectedFieldType,
+           let category = FieldTypeDetector.category(forFieldType: detectedFieldType),
+           configuration.blockedCategories.contains(category) {
+            return PrivacyDecision(allowed: false, blockedCategory: category)
+        }
+        return canUseCloud(text: text, fieldType: fieldType ?? detectedFieldType)
+    }
+
     public func canUseCloud(text: String, fieldType: String? = nil) -> PrivacyDecision {
         guard configuration.sensitiveFieldProtection else {
             return PrivacyDecision(allowed: true)
