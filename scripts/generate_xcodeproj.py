@@ -7,6 +7,11 @@ import hashlib
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT_DIR = ROOT / "InputMethodProduct.xcodeproj"
 
+# 签名与 App ID 配置：修改后重新运行本脚本即可同步到工程。
+# App Group 标识在 entitlements 与 AppGroup.swift 中维护。
+TEAM_ID = "W9MA4VFH3F"
+BUNDLE_ID_PREFIX = "com.leo12025.inputmethod"
+
 
 def oid(label: str) -> str:
     return hashlib.md5(label.encode("utf-8")).hexdigest()[:24].upper()
@@ -64,7 +69,7 @@ target_specs = [
         "product": "InputMethod.bundle",
         "type": "com.apple.product-type.bundle",
         "platform": "macos",
-        "bundle_id": "com.example.inputmethod.ime",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.ime",
         "infoplist": "macos/InputMethod/Info.plist",
         "sources": core_sources
         + glob_sources("macos/InputMethod/*.swift")
@@ -83,7 +88,7 @@ target_specs = [
         "product": "InputMethodSettings.app",
         "type": "com.apple.product-type.application",
         "platform": "macos",
-        "bundle_id": "com.example.inputmethod.settings",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.settings",
         "infoplist": "macos/SettingsApp/Info.plist",
         "sources": core_sources + glob_sources("macos/SettingsApp/*.swift"),
         "extra": {"PRODUCT_NAME": "InputMethodSettings"},
@@ -94,10 +99,10 @@ target_specs = [
         "product": "InputMethodContainer.app",
         "type": "com.apple.product-type.application",
         "platform": "ios",
-        "bundle_id": "com.example.inputmethod.container",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.container",
         "infoplist": "ios/ContainerApp/Info.plist",
         "entitlements": "ios/ContainerApp/ContainerApp.entitlements",
-        "sources": core_sources + glob_sources("ios/ContainerApp/*.swift"),
+        "sources": core_sources + glob_sources("ios/ContainerApp/*.swift") + glob_sources("ios/Widgets/*.swift"),
         "extra": {"PRODUCT_NAME": "InputMethodContainer"},
     },
     {
@@ -106,7 +111,7 @@ target_specs = [
         "product": "KeyboardExtension.appex",
         "type": "com.apple.product-type.app-extension",
         "platform": "ios",
-        "bundle_id": "com.example.inputmethod.container.keyboard",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.container.keyboard",
         "infoplist": "ios/KeyboardExtension/Info.plist",
         "entitlements": "ios/KeyboardExtension/KeyboardExtension.entitlements",
         "sources": core_sources + glob_sources("ios/KeyboardExtension/*.swift"),
@@ -118,9 +123,8 @@ target_specs = [
         "product": "ShareExtension.appex",
         "type": "com.apple.product-type.app-extension",
         "platform": "ios",
-        "bundle_id": "com.example.inputmethod.container.share",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.container.share",
         "infoplist": "ios/ShareExtension/Info.plist",
-        "entitlements": "ios/ShareExtension/ShareExtension.entitlements",
         "sources": core_sources + glob_sources("ios/ShareExtension/*.swift"),
         "extra": {"PRODUCT_NAME": "ShareExtension", "SKIP_INSTALL": "YES"},
     },
@@ -185,6 +189,9 @@ for path in sorted(all_files):
 products_group_children = []
 target_ids = []
 target_attributes = {}
+target_by_label = {}
+product_ref_by_label = {}
+target_name_by_label = {}
 
 for spec in target_specs:
     label = spec["label"]
@@ -241,10 +248,11 @@ for spec in target_specs:
         "ALWAYS_SEARCH_USER_PATHS": "NO",
         "CLANG_ENABLE_MODULES": "YES",
         "CLANG_ENABLE_OBJC_ARC": "YES",
-        "CODE_SIGNING_ALLOWED": "NO",
-        "CODE_SIGNING_REQUIRED": "NO",
-        "CODE_SIGN_STYLE": "Manual",
-        "DEVELOPMENT_TEAM": "",
+        "CODE_SIGNING_ALLOWED": "YES",
+        "CODE_SIGNING_REQUIRED": "YES",
+        "CODE_SIGN_STYLE": "Automatic",
+        "DEVELOPMENT_TEAM": TEAM_ID,
+        "CODE_SIGN_IDENTITY": "Apple Development",
         "ENABLE_TESTABILITY": "YES",
         "GENERATE_INFOPLIST_FILE": "NO",
         "INFOPLIST_FILE": spec["infoplist"],
@@ -261,6 +269,7 @@ for spec in target_specs:
     common_settings = {k: v for k, v in common_settings.items() if v is not None}
     if "entitlements" in spec:
         common_settings["CODE_SIGN_ENTITLEMENTS"] = spec["entitlements"]
+        common_settings["REGISTER_APP_GROUPS"] = "YES"
     common_settings.update(spec["extra"])
 
     debug_settings = dict(common_settings)
@@ -307,9 +316,12 @@ for spec in target_specs:
         productType=spec["type"],
     )
     target_ids.append(target_id)
+    target_by_label[label] = target_id
+    product_ref_by_label[label] = product_ref
+    target_name_by_label[label] = spec["name"]
     target_attributes[target_id] = {
         "CreatedOnToolsVersion": "27.2",
-        "ProvisioningStyle": "Manual",
+        "ProvisioningStyle": "Automatic",
     }
 
 products_group = add_object(
@@ -333,7 +345,7 @@ project_debug = add_object(
     buildSettings={
         "ALWAYS_SEARCH_USER_PATHS": "NO",
         "CLANG_ENABLE_MODULES": "YES",
-        "CODE_SIGNING_ALLOWED": "NO",
+        "CODE_SIGNING_ALLOWED": "YES",
         "OBJROOT": "$(PROJECT_DIR)/build",
         "SYMROOT": "$(PROJECT_DIR)/build",
     },
@@ -345,7 +357,7 @@ project_release = add_object(
     buildSettings={
         "ALWAYS_SEARCH_USER_PATHS": "NO",
         "CLANG_ENABLE_MODULES": "YES",
-        "CODE_SIGNING_ALLOWED": "NO",
+        "CODE_SIGNING_ALLOWED": "YES",
         "OBJROOT": "$(PROJECT_DIR)/build",
         "SYMROOT": "$(PROJECT_DIR)/build",
     },
@@ -378,6 +390,53 @@ project_id = add_object(
     projectRoot="",
     targets=target_ids,
 )
+
+# iOS 容器 App 依赖并嵌入两个扩展。PBXContainerItemProxy 需要 project_id，
+# 因此这些对象在 PBXProject 创建之后再补。
+CONTAINER_LABEL = "ios_container"
+EXTENSION_LABELS = ("ios_keyboard", "ios_share")
+container_target_id = target_by_label[CONTAINER_LABEL]
+
+embed_build_files = []
+container_dependencies = []
+for ext_label in EXTENSION_LABELS:
+    embed_build_files.append(
+        add_object(
+            "PBXBuildFile",
+            f"embed:{CONTAINER_LABEL}:{ext_label}",
+            fileRef=product_ref_by_label[ext_label],
+            settings={"ATTRIBUTES": ["CodeSignOnCopy", "RemoveHeadersOnCopy"]},
+        )
+    )
+    proxy_id = add_object(
+        "PBXContainerItemProxy",
+        f"proxy:{CONTAINER_LABEL}:{ext_label}",
+        containerPortal=project_id,
+        proxyType=1,
+        remoteGlobalIDString=target_by_label[ext_label],
+        remoteInfo=target_name_by_label[ext_label],
+    )
+    container_dependencies.append(
+        add_object(
+            "PBXTargetDependency",
+            f"dependency:{CONTAINER_LABEL}:{ext_label}",
+            target=target_by_label[ext_label],
+            targetProxy=proxy_id,
+        )
+    )
+
+embed_phase_id = add_object(
+    "PBXCopyFilesBuildPhase",
+    f"embed:{CONTAINER_LABEL}",
+    buildActionMask=2147483647,
+    dstPath="",
+    dstSubfolderSpec=13,
+    files=embed_build_files,
+    name="Embed App Extensions",
+    runOnlyForDeploymentPostprocessing=0,
+)
+objects[container_target_id]["buildPhases"].append(embed_phase_id)
+objects[container_target_id]["dependencies"] = container_dependencies
 
 content = "// !$*UTF8*$!\n" + render(
     {
