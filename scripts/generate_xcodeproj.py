@@ -73,9 +73,7 @@ target_specs = [
         "infoplist": "macos/InputMethod/Info.plist",
         "sources": core_sources
         + glob_sources("macos/InputMethod/*.swift")
-        + glob_sources("macos/CandidatePanel/*.swift")
-        + glob_sources("macos/MenuBarApp/*.swift")
-        + glob_sources("macos/HotkeyManager/*.swift"),
+        + glob_sources("macos/CandidatePanel/*.swift"),
         "extra": {
             "WRAPPER_EXTENSION": "bundle",
             "INSTALL_PATH": "/Library/Input Methods",
@@ -94,6 +92,19 @@ target_specs = [
         "extra": {"PRODUCT_NAME": "InputMethodSettings"},
     },
     {
+        "name": "MenuBarApp",
+        "label": "macos_menubar",
+        "product": "MenuBarApp.app",
+        "type": "com.apple.product-type.application",
+        "platform": "macos",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.menubar",
+        "infoplist": "macos/MenuBarApp/Info.plist",
+        "sources": core_sources
+        + glob_sources("macos/MenuBarApp/*.swift")
+        + glob_sources("macos/HotkeyManager/*.swift"),
+        "extra": {"PRODUCT_NAME": "MenuBarApp"},
+    },
+    {
         "name": "InputMethodContainer",
         "label": "ios_container",
         "product": "InputMethodContainer.app",
@@ -102,7 +113,9 @@ target_specs = [
         "bundle_id": f"{BUNDLE_ID_PREFIX}.container",
         "infoplist": "ios/ContainerApp/Info.plist",
         "entitlements": "ios/ContainerApp/ContainerApp.entitlements",
-        "sources": core_sources + glob_sources("ios/ContainerApp/*.swift") + glob_sources("ios/Widgets/*.swift"),
+        "sources": core_sources
+        + glob_sources("ios/ContainerApp/*.swift")
+        + glob_sources("ios/Widgets/WidgetShortcut.swift"),
         "extra": {"PRODUCT_NAME": "InputMethodContainer"},
     },
     {
@@ -125,8 +138,20 @@ target_specs = [
         "platform": "ios",
         "bundle_id": f"{BUNDLE_ID_PREFIX}.container.share",
         "infoplist": "ios/ShareExtension/Info.plist",
+        "entitlements": "ios/ShareExtension/ShareExtension.entitlements",
         "sources": core_sources + glob_sources("ios/ShareExtension/*.swift"),
         "extra": {"PRODUCT_NAME": "ShareExtension", "SKIP_INSTALL": "YES"},
+    },
+    {
+        "name": "WidgetExtension",
+        "label": "ios_widget",
+        "product": "WidgetExtension.appex",
+        "type": "com.apple.product-type.app-extension",
+        "platform": "ios",
+        "bundle_id": f"{BUNDLE_ID_PREFIX}.container.widget",
+        "infoplist": "ios/Widgets/Info.plist",
+        "sources": core_sources + glob_sources("ios/Widgets/*.swift"),
+        "extra": {"PRODUCT_NAME": "WidgetExtension", "SKIP_INSTALL": "YES"},
     },
 ]
 
@@ -394,7 +419,7 @@ project_id = add_object(
 # iOS 容器 App 依赖并嵌入两个扩展。PBXContainerItemProxy 需要 project_id，
 # 因此这些对象在 PBXProject 创建之后再补。
 CONTAINER_LABEL = "ios_container"
-EXTENSION_LABELS = ("ios_keyboard", "ios_share")
+EXTENSION_LABELS = ("ios_keyboard", "ios_share", "ios_widget")
 container_target_id = target_by_label[CONTAINER_LABEL]
 
 embed_build_files = []
