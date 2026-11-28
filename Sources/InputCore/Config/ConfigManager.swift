@@ -9,8 +9,8 @@ public actor ConfigManager {
     }
 
     @discardableResult
-    public func load() async throws -> InputConfiguration {
-        if let cached { return cached }
+    public func load(forceRefresh: Bool = false) async throws -> InputConfiguration {
+        if let cached, !forceRefresh { return cached }
         let configuration = try await store.load()
         cached = configuration
         return configuration
@@ -40,6 +40,13 @@ public actor ConfigManager {
         configuration.ai.model = model
         configuration.ai.apiKeyEnvironmentVariable = apiKeyEnvironmentVariable
         configuration.ai.cloudEnabled = cloudEnabled
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updatePrivacy(privacyModeEnabled: Bool) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.privacy.privacyModeEnabled = privacyModeEnabled
         return try await save(configuration)
     }
 

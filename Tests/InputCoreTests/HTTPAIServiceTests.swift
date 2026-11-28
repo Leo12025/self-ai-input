@@ -130,4 +130,24 @@ final class HTTPAIServiceTests: XCTestCase {
 
         XCTAssertEqual(result.text, "回答：你好")
     }
+
+    func testFactoryUsesSecretStoreWhenEnvironmentIsEmpty() {
+        var configuration = AIConfiguration()
+        configuration.cloudEnabled = true
+        configuration.endpointURL = "https://example.com/v1/chat/completions"
+        configuration.model = "test-model"
+        let secrets = InMemorySecretStore(["INPUT_METHOD_AI_API_KEY": "sk-test"])
+
+        XCTAssertTrue(AIServiceFactory.isConfigured(
+            configuration: configuration,
+            environment: [:],
+            secrets: secrets
+        ))
+        let service = AIServiceFactory.makeService(
+            configuration: configuration,
+            environment: [:],
+            secrets: secrets
+        )
+        XCTAssertTrue(service is HTTPAIService)
+    }
 }

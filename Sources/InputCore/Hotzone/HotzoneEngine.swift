@@ -155,13 +155,24 @@ public struct HotzoneLayout: Sendable {
 
 public struct HotzoneEngine: Sendable {
     public var layout: HotzoneLayout
+    public var dynamicHotzoneEnabled: Bool
 
-    public init(layout: HotzoneLayout = .iPhonePortrait) {
+    public init(layout: HotzoneLayout = .iPhonePortrait, dynamicHotzoneEnabled: Bool = true) {
         self.layout = layout
+        self.dynamicHotzoneEnabled = dynamicHotzoneEnabled
     }
 
     public func zone(at point: Point) -> HotZone? {
-        layout.zone(at: point)
+        guard dynamicHotzoneEnabled else { return layout.zone(at: point) }
+        return layout.zones
+            .sorted { $0.priority > $1.priority }
+            .first { hotzone in
+                if case .letter = hotzone.zone {
+                    return hotzone.rect.expandedBy(1.15).contains(point)
+                }
+                return hotzone.rect.contains(point)
+            }?
+            .zone
     }
 
     public func action(

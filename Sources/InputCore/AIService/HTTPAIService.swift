@@ -106,15 +106,27 @@ public actor HTTPAIService: AICommandServicing {
 }
 
 public enum AIServiceFactory {
+    public static func isConfigured(
+        configuration: AIConfiguration = AIConfiguration(),
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        secrets: (any SecretStoring)? = nil
+    ) -> Bool {
+        resolvedAPIKey(configuration: configuration, environment: environment, secrets: secrets) != nil
+    }
+
     public static func makeService(
         configuration: AIConfiguration = AIConfiguration(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        secrets: (any SecretStoring)? = nil
     ) -> any AICommandServicing {
         guard configuration.cloudEnabled,
               let urlString = configuration.endpointURL, !urlString.isEmpty,
               let url = URL(string: urlString),
-              let keyName = configuration.apiKeyEnvironmentVariable, !keyName.isEmpty,
-              let apiKey = environment[keyName], !apiKey.isEmpty else {
+              let apiKey = resolvedAPIKey(
+                configuration: configuration,
+                environment: environment,
+                secrets: secrets
+              ) else {
             return MockAIService()
         }
 
@@ -125,5 +137,21 @@ public enum AIServiceFactory {
                 apiKey: apiKey
             )
         )
+    }
+
+    private static func resolvedAPIKey(
+        configuration: AIConfiguration,
+        environment: [String: String],
+        secrets: (any SecretStoring)?
+    ) -> String? {
+        let account = configuration.apiKeyEnvironmentVariable?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyName = account?.isEmpty == false ? account! : "INPUT_METHOD_AI_API_KEY"
+        if let stored = secrets?.secret(forAccount: keyName), !stored.isEmpty {
+            return stored
+        }
+        if let environmentKey = environment[keyName], !environmentKey.isEmpty {
+            return environmentKey
+        }
+        return nil
     }
 }

@@ -109,15 +109,18 @@ public struct PrivacyConfiguration: Codable, Sendable {
     public var sensitiveFieldProtection: Bool
     public var blockedCategories: [SensitiveCategory]
     public var clipboardProtection: Bool
+    public var privacyModeEnabled: Bool
 
     public init(
         sensitiveFieldProtection: Bool = true,
         blockedCategories: [SensitiveCategory] = [.password, .verificationCode, .idCard, .bankCard],
-        clipboardProtection: Bool = true
+        clipboardProtection: Bool = true,
+        privacyModeEnabled: Bool = false
     ) {
         self.sensitiveFieldProtection = sensitiveFieldProtection
         self.blockedCategories = blockedCategories
         self.clipboardProtection = clipboardProtection
+        self.privacyModeEnabled = privacyModeEnabled
     }
 }
 
@@ -159,7 +162,8 @@ public struct InputConfiguration: Codable, Sendable {
     public static let defaultHotkeys: [HotkeyBinding] = [
         HotkeyBinding(keyCombo: "ctrl+shift+a", action: .askAI),
         HotkeyBinding(keyCombo: "ctrl+shift+v", action: .voice),
-        HotkeyBinding(keyCombo: "ctrl+shift+p", action: .privacyMode)
+        HotkeyBinding(keyCombo: "ctrl+shift+p", action: .privacyMode),
+        HotkeyBinding(keyCombo: "ctrl+shift+s", action: .switchPersona)
     ]
 
     public static let defaultSceneProfiles: [SceneProfile] = [
