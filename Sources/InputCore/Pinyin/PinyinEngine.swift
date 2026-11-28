@@ -279,3 +279,45 @@ private struct PinyinDictionary: Sendable {
         self.maxSyllableLength = self.syllables.map(\.count).max() ?? 6
     }
 }
+
+public extension PinyinEngine {
+    /// 在基础候选之上，用个人词频与上下文做确定性重排，并保持候选数量上限。
+    func candidates(
+        for buffer: String,
+        context: PinyinContext,
+        userDictionary: [String: Double]? = nil
+    ) -> [String] {
+        let base = candidates(for: buffer)
+        guard !base.isEmpty else { return [] }
+
+        let preceding = context.precedingText ?? ""
+        let textTokens = Self.contextTokens(in: preceding, separator: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let appTokens = Self.contextTokens(in: context.appIdentifier ?? "", separator: CharacterSet.alphanumerics.inverted)
+        let personalWeight = Double(max(10, base.count * 2))
+
+        let ranked = base.enumerated().map { index, candidate -> (text: String, index: Int, score: Double) in
+            let rankScore = Double(base.count - index)
+            let frequencyScore = (userDictionary?[candidate] ?? 0) * personalWeight
+            var contextScore = 0.0
+            if !preceding.isEmpty {
+                if preceding.contains(candidate) { contextScore += 6 }
+                if textTokens.contains(where: { $0.contains(candidate) }) { contextScore += 3 }
+            }
+            if appTokens.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
+                contextScore += 2
+            }
+            return (candidate, index, rankScore + frequencyScore + contextScore)
+        }
+
+        let ordered = ranked.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.index < rhs.index
+        }
+        return Array(ordered.prefix(options.maximumCandidates).map(\.text))
+    }
+
+    private static func contextTokens(in text: String, separator: CharacterSet) -> [String] {
+        guard !text.isEmpty else { return [] }
+        return text.components(separatedBy: separator).filter { !$0.isEmpty }
+    }
+}

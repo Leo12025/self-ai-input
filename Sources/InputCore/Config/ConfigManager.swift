@@ -2,10 +2,12 @@ import Foundation
 
 public actor ConfigManager {
     private let store: any ConfigStore
+    private let sessionContextStore: SessionContextStore?
     private var cached: InputConfiguration?
 
-    public init(store: any ConfigStore) {
+    public init(store: any ConfigStore, sessionContextStore: SessionContextStore? = nil) {
         self.store = store
+        self.sessionContextStore = sessionContextStore
     }
 
     @discardableResult
@@ -48,6 +50,109 @@ public actor ConfigManager {
         var configuration = try await load()
         configuration.privacy.privacyModeEnabled = privacyModeEnabled
         return try await save(configuration)
+    }
+
+    // MARK: - Feature helpers
+
+    @discardableResult
+    public func updatePhrasePrefix(_ prefix: String) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.phrasePrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateCustomVariables(_ variables: [String: String]) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.customVariables = variables
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateScripts(_ scripts: [InputScript]) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.scripts = scripts
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateCloudDictionary(
+        _ configuration: CloudDictionaryConfiguration
+    ) async throws -> InputConfiguration {
+        var current = try await load()
+        current.cloudDictionary = configuration
+        return try await save(current)
+    }
+
+    @discardableResult
+    public func updateUserDictionary(
+        _ configuration: UserDictionaryConfiguration
+    ) async throws -> InputConfiguration {
+        var current = try await load()
+        current.userDictionary = configuration
+        return try await save(current)
+    }
+
+    @discardableResult
+    public func updateGesture(
+        longPressThreshold: TimeInterval? = nil,
+        dynamicHotzoneEnabled: Bool? = nil,
+        swipeDeleteEnabled: Bool? = nil,
+        hapticsEnabled: Bool? = nil,
+        keyPopupEnabled: Bool? = nil,
+        quickPathEnabled: Bool? = nil
+    ) async throws -> InputConfiguration {
+        var configuration = try await load()
+        if let longPressThreshold { configuration.gesture.longPressThreshold = longPressThreshold }
+        if let dynamicHotzoneEnabled { configuration.gesture.dynamicHotzoneEnabled = dynamicHotzoneEnabled }
+        if let swipeDeleteEnabled { configuration.gesture.swipeDeleteEnabled = swipeDeleteEnabled }
+        if let hapticsEnabled { configuration.gesture.hapticsEnabled = hapticsEnabled }
+        if let keyPopupEnabled { configuration.gesture.keyPopupEnabled = keyPopupEnabled }
+        if let quickPathEnabled { configuration.gesture.quickPathEnabled = quickPathEnabled }
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateAIProviders(
+        activeProviderID: String?,
+        providers: [AIProvider],
+        researchEndpointURL: String? = nil,
+        localFallbackEnabled: Bool? = nil
+    ) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.ai.activeProviderID = activeProviderID
+        configuration.ai.providers = providers
+        if let researchEndpointURL { configuration.ai.researchEndpointURL = researchEndpointURL }
+        if let localFallbackEnabled { configuration.ai.localFallbackEnabled = localFallbackEnabled }
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateRedaction(redactBeforeSend: Bool) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.privacy.redactBeforeSend = redactBeforeSend
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateSessionContext(sessionContextEnabled: Bool) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.privacy.sessionContextEnabled = sessionContextEnabled
+        if !sessionContextEnabled { await sessionContextStore?.clear() }
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func updateTone(_ tone: Tone) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.ai.tone = tone
+        return try await save(configuration)
+    }
+
+    @discardableResult
+    public func clearSessionContext() async throws -> InputConfiguration {
+        await sessionContextStore?.clear()
+        return try await load(forceRefresh: true)
     }
 
     public func exportJSON() async throws -> Data {
