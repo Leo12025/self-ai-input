@@ -746,6 +746,28 @@ public final class ContainerSettingsViewController: UIViewController, UIDocument
             ]),
             FormSection(title: "输入内容", rows: [
                 .detail(
+                    title: "语音与 OCR 多模态",
+                    detail: configuration.multimodal.enabled
+                        ? "已开启 · \(configuration.multimodal.localeIdentifier ?? "跟随系统")"
+                        : "已关闭",
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        let controller = MultimodalViewController(
+                            manager: self.manager,
+                            configuration: self.configuration,
+                            sessionContextStore: self.sessionContextStore
+                        )
+                        controller.onConfigurationChanged = { [weak self] updated in
+                            guard let self else { return }
+                            self.configuration = updated
+                            self.form.configuration = updated
+                            self.rebuildSections()
+                        }
+                        self.present(UINavigationController(rootViewController: controller), animated: true)
+                        self.form.setStatus("已打开语音与 OCR 多模态")
+                    }
+                ),
+                .detail(
                     title: "短语前缀与自定义变量",
                     detail: configuration.phrasePrefix.isEmpty ? "未设置前缀" : "前缀 \(configuration.phrasePrefix)",
                     handler: { [weak self] in
