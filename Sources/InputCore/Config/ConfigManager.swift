@@ -68,6 +68,14 @@ public actor ConfigManager {
         return try await save(configuration)
     }
 
+    /// 替换全部场景配置；设置界面保存后负责广播 `ConfigDidChangeNotification`。
+    @discardableResult
+    public func updateSceneProfiles(_ profiles: [SceneProfile]) async throws -> InputConfiguration {
+        var configuration = try await load()
+        configuration.sceneProfiles = profiles
+        return try await save(configuration)
+    }
+
     @discardableResult
     public func updateScripts(_ scripts: [InputScript]) async throws -> InputConfiguration {
         var configuration = try await load()

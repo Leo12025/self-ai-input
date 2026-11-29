@@ -5,6 +5,40 @@ public enum ExpansionMode: String, Codable, Sendable {
     case afterDelimiter
 }
 
+/// 输入方案：全拼保持既有行为，双拼使用微软风格映射，五笔使用可注入码表。
+/// 未知字符串按全拼处理，保证旧配置或手工编辑的配置仍可加载。
+public enum InputScheme: String, Codable, Sendable, CaseIterable, Equatable {
+    case pinyin
+    case shuangpin
+    case wubi
+
+    /// 设置界面展示名。
+    public var title: String {
+        switch self {
+        case .pinyin: return "全拼"
+        case .shuangpin: return "双拼（微软风格）"
+        case .wubi: return "五笔"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        self = InputScheme(rawValue: rawValue) ?? .pinyin
+    }
+}
+
+/// 配置保存后由设置界面广播的统一通知名。
+/// macOS 通过 DistributedNotificationCenter 跨进程投递，iOS 通过 NotificationCenter 投递。
+public enum ConfigDidChangeNotification {
+    public static let name = Notification.Name("com.leo12025.inputmethod.config.didChange")
+
+    /// 同进程内投递；macOS 调用方还需另行 post 到 DistributedNotificationCenter。
+    public static func post() {
+        NotificationCenter.default.post(name: name, object: nil)
+    }
+}
+
 public struct Phrase: Codable, Hashable, Sendable {
     public let id: String
     public var keyword: String
@@ -245,6 +279,8 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
     public var cloudDictionary: CloudDictionaryConfiguration
     public var userDictionary: UserDictionaryConfiguration
     public var multimodal: MultimodalConfiguration
+    /// 候选生成使用的输入方案；缺省为全拼，保持旧配置兼容。
+    public var inputScheme: InputScheme
 
     public init(
         schemaVersion: Int = 1,
@@ -259,7 +295,8 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
         scripts: [InputScript] = [],
         cloudDictionary: CloudDictionaryConfiguration = .default,
         userDictionary: UserDictionaryConfiguration = .default,
-        multimodal: MultimodalConfiguration = .default
+        multimodal: MultimodalConfiguration = .default,
+        inputScheme: InputScheme = .pinyin
     ) {
         self.schemaVersion = schemaVersion
         self.phrases = phrases
@@ -274,11 +311,13 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
         self.cloudDictionary = cloudDictionary
         self.userDictionary = userDictionary
         self.multimodal = multimodal
+        self.inputScheme = inputScheme
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, phrases, hotkeys, gesture, ai, privacy, sceneProfiles
         case phrasePrefix, customVariables, scripts, cloudDictionary, userDictionary, multimodal
+        case inputScheme
     }
 
     public init(from decoder: Decoder) throws {
@@ -297,6 +336,7 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
         cloudDictionary = try container.decodeIfPresent(CloudDictionaryConfiguration.self, forKey: .cloudDictionary) ?? .default
         userDictionary = try container.decodeIfPresent(UserDictionaryConfiguration.self, forKey: .userDictionary) ?? .default
         multimodal = try container.decodeIfPresent(MultimodalConfiguration.self, forKey: .multimodal) ?? .default
+        inputScheme = try container.decodeIfPresent(InputScheme.self, forKey: .inputScheme) ?? .pinyin
     }
 
     public static let `default` = InputConfiguration()

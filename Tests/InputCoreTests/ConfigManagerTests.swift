@@ -49,4 +49,16 @@ final class ConfigManagerTests: XCTestCase {
             XCTAssertNotNil(error)
         }
     }
+
+    func testUpdateSceneProfilesPersistsToStore() async throws {
+        let store = InMemoryConfigStore()
+        let manager = ConfigManager(store: store)
+        let profile = SceneProfile(id: "scene", name: "场景", appIdentifiers: ["com.example.*"])
+
+        let updated = try await manager.updateSceneProfiles([profile])
+
+        XCTAssertEqual(updated.sceneProfiles, [profile])
+        let loaded = try await store.load()
+        XCTAssertEqual(loaded.sceneProfiles, [profile])
+    }
 }

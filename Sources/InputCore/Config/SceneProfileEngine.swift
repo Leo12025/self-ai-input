@@ -28,6 +28,38 @@ public struct SceneProfileEngine: Sendable {
         return fallback
     }
 
+    /// 当前场景使用的短语组；空值视为默认组。
+    public func phraseGroup(for appIdentifier: String?) -> String {
+        let group = profile(for: appIdentifier).phraseGroup
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return group.isEmpty ? "默认" : group
+    }
+
+    /// 当前场景允许的 AI 命令（带 `/` 前缀）；空数组表示不限制。
+    public func allowedAICommands(for appIdentifier: String?) -> [String] {
+        profile(for: appIdentifier).aiCommands.compactMap { Self.normalizeCommand($0) }
+    }
+
+    /// 判断某条命令是否被当前场景允许。命令可以是 `/写` 或 `写`。
+    /// 允许列表为空时不限制；`/查` 可匹配 `/查资料` 这类带参数的命令。
+    public func isAICommandAllowed(_ command: String, appIdentifier: String?) -> Bool {
+        let allowed = allowedAICommands(for: appIdentifier)
+        guard !allowed.isEmpty, let normalized = Self.normalizeCommand(command) else { return true }
+        return allowed.contains { candidate in
+            normalized == candidate || normalized.hasPrefix(candidate + " ")
+        }
+    }
+
+    private static func normalizeCommand(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let withSlash = trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        let token = String(withSlash.dropFirst())
+            .split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+            .first.map(String.init) ?? ""
+        return token.isEmpty ? nil : "/" + token
+    }
+
     /// 旧接口：对自带语气的命令（回复/续写/查资料）直接应用场景语气。
     public func apply(to command: AICommand, appIdentifier: String?) -> AICommand {
         let tone = profile(for: appIdentifier).tone

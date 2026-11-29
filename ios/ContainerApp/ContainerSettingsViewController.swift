@@ -305,6 +305,7 @@ private class FormViewController: UIViewController, ConfigurationConsumer, UITab
             guard let self else { return }
             do {
                 try await operation()
+                ConfigDidChangeNotification.post()
                 let updated = await self.manager.current()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
@@ -745,6 +746,18 @@ public final class ContainerSettingsViewController: UIViewController, UIDocument
                 )
             ]),
             FormSection(title: "输入内容", rows: [
+                .picker(
+                    title: "输入方案",
+                    detail: "全拼 / 双拼（微软风格）/ 五笔；保存后键盘立即生效",
+                    options: InputScheme.allCases.map(\.title),
+                    selected: InputScheme.allCases.firstIndex(of: configuration.inputScheme) ?? 0,
+                    onChange: { [weak self] index in
+                        guard let self, InputScheme.allCases.indices.contains(index) else { return }
+                        var updated = self.configuration
+                        updated.inputScheme = InputScheme.allCases[index]
+                        self.form.persist(updated, success: "输入方案已保存", reload: true)
+                    }
+                ),
                 .detail(
                     title: "语音与 OCR 多模态",
                     detail: configuration.multimodal.enabled
@@ -807,6 +820,17 @@ public final class ContainerSettingsViewController: UIViewController, UIDocument
                     handler: { [weak self] in
                         guard let self else { return }
                         self.presentSettings(ScriptListViewController(
+                            manager: self.manager,
+                            configuration: self.configuration
+                        ))
+                    }
+                ),
+                .detail(
+                    title: "场景配置",
+                    detail: "\(configuration.sceneProfiles.count) 条规则 · App ID / 短语组 / 语气 / AI 命令",
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        self.presentSettings(SceneProfileListViewController(
                             manager: self.manager,
                             configuration: self.configuration
                         ))
@@ -982,6 +1006,7 @@ public final class ContainerSettingsViewController: UIViewController, UIDocument
             guard let self else { return }
             do {
                 let updated = try await self.manager.importJSON(data)
+                ConfigDidChangeNotification.post()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.configuration = updated
@@ -1319,6 +1344,7 @@ private final class PhraseListViewController: UITableViewController, Configurati
             guard let self else { return }
             do {
                 let saved = try await self.manager.save(updated)
+                ConfigDidChangeNotification.post()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.configuration = saved
@@ -1416,6 +1442,238 @@ private final class PhraseEditorViewController: FormViewController {
         var updated = configuration
         updated.phrases.removeAll { $0.id == phrase.id }
         persist(updated, success: "短语已删除", reload: false)
+    }
+}
+
+// MARK: - 场景配置
+
+private final class SceneProfileListViewController: UITableViewController, ConfigurationConsumer {
+    let manager: ConfigManager
+    var configuration: InputConfiguration
+    var onConfigurationChanged: ((InputConfiguration) -> Void)?
+
+    init(manager: ConfigManager, configuration: InputConfiguration) {
+        self.manager = manager
+        self.configuration = configuration
+        super.init(style: .insetGrouped)
+        self.title = "场景配置"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "scene")
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .add,
+            target: self,
+            action: #selector(addScene)
+        )
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        configuration.sceneProfiles.count
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "scene", for: indexPath)
+        let scene = configuration.sceneProfiles[indexPath.row]
+        cell.textLabel?.text = scene.name.isEmpty ? "(未命名场景)" : scene.name
+        let appIDs = scene.appIdentifiers.isEmpty ? "无 App ID" : scene.appIdentifiers.joined(separator: ", ")
+        let commands = scene.aiCommands.isEmpty ? "AI 命令不限" : scene.aiCommands.joined(separator: ", ")
+        cell.detailTextLabel?.text = "\(appIDs) · \(scene.phraseGroup) · \(commands)"
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let scene = configuration.sceneProfiles[indexPath.row]
+        let editor = SceneProfileEditorViewController(
+            title: "编辑场景",
+            manager: manager,
+            configuration: configuration,
+            profile: scene,
+            isNew: false
+        )
+        presentChild(editor) { [weak self] in self?.tableView.reloadData() }
+    }
+
+    override func tableView(
+        _ tableView: UITableView,
+        trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+    ) -> UISwipeActionsConfiguration? {
+        let scene = configuration.sceneProfiles[indexPath.row]
+        let action = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
+            guard let self else { completion(false); return }
+            let profiles = self.configuration.sceneProfiles.filter { $0.id != scene.id }
+            self.save(profiles, success: "场景已删除")
+            completion(true)
+        }
+        return UISwipeActionsConfiguration(actions: [action])
+    }
+
+    @objc private func addScene() {
+        let profile = SceneProfile(name: "新场景", phraseGroup: "默认")
+        let editor = SceneProfileEditorViewController(
+            title: "新增场景",
+            manager: manager,
+            configuration: configuration,
+            profile: profile,
+            isNew: true
+        )
+        presentChild(editor) { [weak self] in self?.tableView.reloadData() }
+    }
+
+    private func presentChild(
+        _ editor: SceneProfileEditorViewController,
+        onUpdated: @escaping () -> Void
+    ) {
+        editor.onConfigurationChanged = { [weak self] updated in
+            guard let self else { return }
+            self.configuration = updated
+            self.onConfigurationChanged?(updated)
+            onUpdated()
+        }
+        present(UINavigationController(rootViewController: editor), animated: true)
+    }
+
+    private func save(_ profiles: [SceneProfile], success: String) {
+        let manager = self.manager
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let saved = try await manager.updateSceneProfiles(profiles)
+                ConfigDidChangeNotification.post()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.configuration = saved
+                    self.onConfigurationChanged?(saved)
+                    self.tableView.reloadData()
+                    self.setStatus(success)
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    self?.presentMessage("场景保存失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func setStatus(_ message: String) {
+        let label = UILabel()
+        label.text = message
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .secondaryLabel
+        label.textAlignment = .center
+        tableView.tableFooterView = label
+    }
+
+    private func presentMessage(_ message: String) {
+        let alert = UIAlertController(title: "灵犀", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好的", style: .default))
+        present(alert, animated: true)
+    }
+}
+
+private final class SceneProfileEditorViewController: FormViewController {
+    private let toneOptions: [(title: String, tone: Tone)] = [
+        ("简洁", .concise), ("正式", .formal), ("轻松", .relaxed),
+        ("共情", .empathetic), ("详细", .detailed)
+    ]
+
+    private var profile: SceneProfile
+    private let isNew: Bool
+
+    init(
+        title: String,
+        manager: ConfigManager,
+        configuration: InputConfiguration,
+        profile: SceneProfile,
+        isNew: Bool
+    ) {
+        self.profile = profile
+        self.isNew = isNew
+        super.init(title: title, manager: manager, configuration: configuration)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        rebuild()
+    }
+
+    override func reloadFromConfiguration() { rebuild() }
+
+    private func rebuild() {
+        setSections([
+            FormSection(title: "场景", footer: "App ID 支持逗号分隔与前缀 * 通配，按列表顺序匹配。", rows: [
+                .text(title: "名称", placeholder: "例如 编程", value: profile.name) { [weak self] in self?.profile.name = $0 },
+                .text(
+                    title: "App ID 规则",
+                    placeholder: "com.apple.Mail, com.jetbrains.*",
+                    value: profile.appIdentifiers.joined(separator: ", ")
+                ) { [weak self] in self?.profile.appIdentifiers = Self.splitList($0) }
+            ]),
+            FormSection(title: "行为", footer: "短语组留空回退默认组；AI 命令留空不限制。", rows: [
+                .text(
+                    title: "短语组",
+                    placeholder: "默认",
+                    value: profile.phraseGroup
+                ) { [weak self] in self?.profile.phraseGroup = $0 },
+                .picker(
+                    title: "语气",
+                    detail: nil,
+                    options: toneOptions.map(\.title),
+                    selected: toneOptions.firstIndex { $0.tone == profile.tone } ?? 0,
+                    onChange: { [weak self] index in
+                        guard let self, self.toneOptions.indices.contains(index) else { return }
+                        self.profile.tone = self.toneOptions[index].tone
+                        self.rebuild()
+                    }
+                ),
+                .text(
+                    title: "AI 命令",
+                    placeholder: "/写, /总结",
+                    value: profile.aiCommands.joined(separator: ", ")
+                ) { [weak self] in self?.profile.aiCommands = Self.splitList($0) }
+            ]),
+            FormSection(rows: [
+                .action(title: "保存", detail: nil, destructive: false, handler: { [weak self] in self?.save(reload: false) }),
+                .action(title: "保存并重载配置", detail: nil, destructive: false, handler: { [weak self] in self?.save(reload: true) })
+            ] + (isNew ? [] : [
+                .action(title: "删除场景", detail: nil, destructive: true, handler: { [weak self] in self?.delete() })
+            ]))
+        ])
+    }
+
+    private static func splitList(_ text: String) -> [String] {
+        text.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func save(reload: Bool) {
+        var profiles = configuration.sceneProfiles
+        if isNew {
+            profiles.append(profile)
+        } else {
+            profiles = profiles.map { $0.id == profile.id ? profile : $0 }
+        }
+        let manager = self.manager
+        run({
+            _ = try await manager.updateSceneProfiles(profiles)
+            if reload { _ = try? await manager.load(forceRefresh: true) }
+        }, success: reload ? "已保存并重载配置" : "场景已保存")
+    }
+
+    private func delete() {
+        let profiles = configuration.sceneProfiles.filter { $0.id != profile.id }
+        let manager = self.manager
+        run({
+            _ = try await manager.updateSceneProfiles(profiles)
+        }, success: "场景已删除")
     }
 }
 

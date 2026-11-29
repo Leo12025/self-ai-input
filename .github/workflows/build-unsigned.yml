@@ -28,6 +28,19 @@ jobs:
           xcodebuild -version
           xcode-select -p
 
+      - name: Run Swift tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --disable-sandbox
+
+      - name: Verify generated Xcode project is in sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_xcodeproj.py
+          git diff --exit-code -- InputMethodProduct.xcodeproj ':(exclude)InputMethodProduct.xcodeproj/xcshareddata/**'
+
       - name: Build macOS targets without signing
         shell: bash
         run: |

@@ -1,19 +1,45 @@
 import UIKit
 
-/// 分享扩展：接收分享文本 → 调用 AI → 展示结果。
+/// 分享扩展：接收分享文本 → 选择命令 → 调用 AI → 展示结果。
 public final class ShareViewController: UIViewController {
+    private enum ShareCommand: String, CaseIterable, Equatable {
+        case polish = "润色"
+        case translate = "翻译"
+        case summarize = "总结"
+        case reply = "回复"
+
+        /// 复用 InputCore 的命令解析器，避免另起一套命令语义。
+        func makeAICommand(for text: String) -> AICommand? {
+            AICommandParser.parse("/\(rawValue) \(text)")
+        }
+    }
+
     private let resultLabel = UILabel()
     private let statusLabel = UILabel()
+    private let commandControl = UISegmentedControl(items: ShareCommand.allCases.map(\.rawValue))
     private let closeButton = UIButton(type: .system)
-    private let configManager: ConfigManager
-    private let secretStore = KeychainSecretStore(accessGroup: AppGroup.keychainAccessGroup)
-    private var aiService: any AICommandServicing = MockAIService()
+    private let secretStore: KeychainSecretStore
+    /// 视图加载时同步构造，杜绝首次操作误用 Mock 的竞态。
+    private let aiService: any AICommandServicing
+    private let usesCloudAI: Bool
+    private var sharedText: String?
 
     public override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         let fallback = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let directory = AppGroup.containerURL() ?? fallback
-        self.configManager = ConfigManager(store: FileConfigStore(directory: directory))
+        let configuration = Self.loadConfiguration(from: directory)
+        let secretStore = KeychainSecretStore(accessGroup: AppGroup.keychainAccessGroup)
+
+        let configured = AIServiceFactory.isConfigured(configuration: configuration.ai, secrets: secretStore)
+        let service = configured
+            ? AIServiceFactory.makeService(configuration: configuration.ai, secrets: secretStore)
+            : LocalAIService()
+        // makeService 在端点无效时仍可能退回 Mock；这里统一转为显式本地后备。
+        let cloudReady = !(service is MockAIService)
+        self.secretStore = secretStore
+        self.aiService = cloudReady ? service : LocalAIService()
+        self.usesCloudAI = cloudReady
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
     }
 
@@ -24,14 +50,6 @@ public final class ShareViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
-        Task { [weak self] in
-            guard let self,
-                  let configuration = try? await self.configManager.load(forceRefresh: true) else { return }
-            self.aiService = AIServiceFactory.makeService(
-                configuration: configuration.ai,
-                secrets: self.secretStore
-            )
-        }
     }
 
     public override func beginRequest(with context: NSExtensionContext) {
@@ -43,23 +61,24 @@ public final class ShareViewController: UIViewController {
                 }
                 return
             }
-            Task { [weak self] in
-                guard let self else { return }
-                let result = await self.handleSharedText(text)
-                DispatchQueue.main.async {
-                    self.resultLabel.text = result
-                    self.statusLabel.text = "处理完成"
-                }
+            DispatchQueue.main.async {
+                self.sharedText = text
+                self.processSharedText()
             }
         }
     }
 
+    /// 保留旧入口时默认沿用之前的“润色”语义。
     public func handleSharedText(_ text: String) async -> String {
-        guard let command = AICommandParser.parse("/润色 \(text)") else {
+        await handleSharedText(text, command: .polish)
+    }
+
+    private func handleSharedText(_ text: String, command: ShareCommand) async -> String {
+        guard let aiCommand = command.makeAICommand(for: text) else {
             return "无法生成 AI 命令"
         }
         do {
-            let result = try await aiService.run(command, context: AIContext(text: text))
+            let result = try await aiService.run(aiCommand, context: AIContext(text: text))
             return result.text
         } catch {
             return "AI 请求失败：\(error.localizedDescription)\n原文：\(text)"
@@ -90,32 +109,87 @@ public final class ShareViewController: UIViewController {
         }
     }
 
+    private static func loadConfiguration(from directory: URL) -> InputConfiguration {
+        let fileURL = directory.appendingPathComponent(AppGroup.configurationFileName)
+        guard let data = try? Data(contentsOf: fileURL),
+              let configuration = try? JSONDecoder().decode(InputConfiguration.self, from: data)
+        else { return .default }
+        return configuration
+    }
+
+    private var selectedCommand: ShareCommand {
+        let index = commandControl.selectedSegmentIndex
+        return ShareCommand.allCases.indices.contains(index) ? ShareCommand.allCases[index] : .polish
+    }
+
+    private var idleStatusText: String {
+        usesCloudAI ? "等待分享文本…" : "本地后备（未配置云端密钥）"
+    }
+
+    private var doneStatusText: String {
+        usesCloudAI ? "处理完成" : "处理完成 · 本地后备"
+    }
+
+    private func processSharedText() {
+        guard let text = sharedText, !text.isEmpty else { return }
+        let command = selectedCommand
+        statusLabel.text = usesCloudAI ? "正在处理…" : "正在处理…（本地后备）"
+        resultLabel.text = ""
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.handleSharedText(text, command: command)
+            DispatchQueue.main.async {
+                // 用户切换命令后忽略旧结果，避免展示过期内容。
+                guard self.sharedText == text, self.selectedCommand == command else { return }
+                self.resultLabel.text = result
+                self.statusLabel.text = self.doneStatusText
+            }
+        }
+    }
+
     private func setupUI() {
         view.backgroundColor = .systemBackground
 
         statusLabel.font = .systemFont(ofSize: 13)
         statusLabel.textColor = .secondaryLabel
-        statusLabel.text = "正在处理…"
+        statusLabel.text = idleStatusText
 
         resultLabel.font = .systemFont(ofSize: 15)
         resultLabel.numberOfLines = 0
         resultLabel.text = ""
 
+        commandControl.selectedSegmentIndex = 0
+        commandControl.addTarget(self, action: #selector(commandChanged), for: .valueChanged)
+
         closeButton.setTitle("完成", for: .normal)
         closeButton.titleLabel?.font = .boldSystemFont(ofSize: 16)
         closeButton.addTarget(self, action: #selector(done), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [statusLabel, resultLabel, closeButton])
+        let stack = UIStackView(arrangedSubviews: [commandControl, statusLabel, resultLabel, closeButton])
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = 12
+
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        scrollView.addSubview(stack)
+        view.addSubview(scrollView)
 
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20)
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
         ])
+    }
+
+    @objc private func commandChanged() {
+        processSharedText()
     }
 
     @objc private func done() {

@@ -17,7 +17,7 @@ public final class KeyboardViewController: UIInputViewController,
     private var sceneEngine = SceneProfileEngine()
     private var scriptEngine = ScriptEngine()
     private var aiService: any AICommandServicing = MockAIService()
-    private let pinyinEngine = PinyinEngine()
+    private var pinyinEngine = PinyinEngine()
     private var cloudDictionaryClient: CloudDictionaryClient?
 
     private lazy var sessionContextStore = SessionContextStore()
@@ -116,11 +116,25 @@ public final class KeyboardViewController: UIInputViewController,
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(configurationDidChange(_:)),
+            name: ConfigDidChangeNotification.name,
+            object: nil
+        )
         buildUI()
         impactFeedback.prepare()
         selectionFeedback.prepare()
         updateAccessState()
         updateSuggestions()
+        reloadConfiguration()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func configurationDidChange(_ notification: Notification) {
         reloadConfiguration()
     }
 
@@ -148,6 +162,8 @@ public final class KeyboardViewController: UIInputViewController,
                 guard let self else { return }
                 self.configuration = loaded
                 self.phraseEngine = PhraseEngine(configuration: loaded)
+                // 方案切换后立即用新引擎生成候选。
+                self.pinyinEngine = PinyinEngine(scheme: loaded.inputScheme)
                 self.composition = CompositionBuffer(text: self.composition.text, phraseEngine: self.phraseEngine)
                 self.gestureMachine = GestureStateMachine(configuration: loaded.gesture)
                 self.hotzoneEngine = HotzoneEngine(

@@ -10,18 +10,47 @@ public protocol SecretStoring: Sendable {
 }
 
 public struct InMemorySecretStore: SecretStoring {
-    private let storage: [String: String]
+    /// 引用语义 + 锁，保证 struct 的 Sendable 约束下仍可跨并发域读写。
+    private final class Storage: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: String]
+
+        init(_ values: [String: String]) {
+            self.values = values
+        }
+
+        func value(for account: String) -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[account]
+        }
+
+        @discardableResult
+        func setValue(_ value: String?, for account: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if let value, !value.isEmpty {
+                values[account] = value
+            } else {
+                values.removeValue(forKey: account)
+            }
+            return true
+        }
+    }
+
+    private let storage: Storage
 
     public init(_ storage: [String: String] = [:]) {
-        self.storage = storage
+        self.storage = Storage(storage)
     }
 
     public func secret(forAccount account: String) -> String? {
-        storage[account]
+        storage.value(for: account)
     }
 
+    @discardableResult
     public func setSecret(_ value: String?, forAccount account: String) -> Bool {
-        true
+        storage.setValue(value, for: account)
     }
 }
 

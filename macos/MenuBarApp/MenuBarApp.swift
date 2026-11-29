@@ -33,9 +33,31 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate {
         self.configManager = manager
         self.hotkeyManager = hotkey
         self.menuController = controller
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(configurationDidChange(_:)),
+            name: ConfigDidChangeNotification.name,
+            object: nil
+        )
         // 保留原有权限提示：register() 内部以 prompt=true 调用 AXIsProcessTrustedWithOptions。
         hotkey.register()
 
+        Task { [weak self] in
+            guard let configuration = try? await manager.load(forceRefresh: true) else { return }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hotkeyManager?.updateBindings(configuration.hotkeys)
+                self.hotkeyManager?.setDynamicHotzoneEnabled(configuration.gesture.dynamicHotzoneEnabled)
+            }
+        }
+    }
+
+    deinit {
+        DistributedNotificationCenter.default().removeObserver(self)
+    }
+
+    @objc private func configurationDidChange(_ notification: Notification) {
+        guard let manager = configManager else { return }
         Task { [weak self] in
             guard let configuration = try? await manager.load(forceRefresh: true) else { return }
             DispatchQueue.main.async {

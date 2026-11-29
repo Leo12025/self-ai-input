@@ -3,15 +3,17 @@ import Foundation
 /// 从常见输入法/片段工具的导出格式中容错导入词条。
 public enum PhraseImporter {
     public static func parse(_ text: String, format: PhraseImportFormat) -> [Phrase] {
+        // UTF-8 BOM 会被当成首行内容的一部分，统一先剥离。
+        let content = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
         switch format {
         case .sogou:
-            return parseSogou(text)
+            return parseSogou(content)
         case .rime:
-            return parseRime(text)
+            return parseRime(content)
         case .espanso:
-            return parseEspanso(text)
+            return parseEspanso(content)
         case .raycast:
-            return parseRaycast(text)
+            return parseRaycast(content)
         }
     }
 
@@ -52,8 +54,30 @@ public enum PhraseImporter {
         var phrases: [Phrase] = []
         var trigger: String?
         var replacement: String?
+        var blockSeparator: String?
+        var blockIndent = 0
+        var blockLines: [Substring] = []
+
+        func indentWidth(of line: Substring) -> Int {
+            line.prefix(while: { $0 == " " || $0 == "\t" }).count
+        }
+
+        func finishBlock() {
+            guard let separator = blockSeparator else { return }
+            let contentIndent = blockLines
+                .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
+                .map { indentWidth(of: $0) } ?? blockIndent
+            let content = blockLines.map { line -> String in
+                guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { return "" }
+                return String(line.dropFirst(contentIndent))
+            }
+            replacement = content.joined(separator: separator)
+            blockSeparator = nil
+            blockLines = []
+        }
 
         func flush() {
+            finishBlock()
             guard let trigger, !trigger.isEmpty, let replacement, !replacement.isEmpty else {
                 return
             }
@@ -62,13 +86,32 @@ public enum PhraseImporter {
 
         for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let indent = indentWidth(of: rawLine)
+
+            // YAML 块标量：缩进行（含空行）属于上一条 replace，直到遇到新的键或回退缩进。
+            if blockSeparator != nil,
+               !line.hasPrefix("- trigger:"), !line.hasPrefix("trigger:"), !line.hasPrefix("replace:"),
+               line.isEmpty || indent > blockIndent {
+                blockLines.append(rawLine)
+                continue
+            }
+            finishBlock()
+
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
             if line.hasPrefix("- trigger:") || line.hasPrefix("trigger:") {
                 flush()
                 trigger = unquote(line.split(separator: ":", maxSplits: 1).dropFirst().joined())
                 replacement = nil
             } else if line.hasPrefix("replace:") {
-                replacement = unquote(line.split(separator: ":", maxSplits: 1).dropFirst().joined())
+                let value = unquote(line.split(separator: ":", maxSplits: 1).dropFirst().joined())
+                if ["|", "|-", "|+", ">", ">-", ">+"].contains(value) {
+                    blockSeparator = value.hasPrefix("|") ? "\n" : " "
+                    blockIndent = indent
+                    blockLines = []
+                    replacement = nil
+                } else {
+                    replacement = value
+                }
             }
         }
         flush()

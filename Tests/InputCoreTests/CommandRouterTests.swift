@@ -32,4 +32,23 @@ final class CommandRouterTests: XCTestCase {
             return XCTFail("Local phrase expansion should still work in sensitive fields")
         }
     }
+
+    func testSceneRestrictsAICommandsButNilAppKeepsLegacyBehavior() {
+        let configuration = InputConfiguration(
+            phrases: [],
+            sceneProfiles: [
+                SceneProfile(
+                    id: "scene",
+                    name: "场景",
+                    appIdentifiers: ["com.example.scene"],
+                    aiCommands: ["/写"]
+                )
+            ]
+        )
+        let router = CommandRouter(phraseEngine: PhraseEngine(configuration: configuration))
+
+        XCTAssertEqual(router.route("/翻译 你好", appIdentifier: "com.example.scene"), .plain)
+        XCTAssertEqual(router.route("/写 邮件", appIdentifier: "com.example.scene"), .ai(.reply("邮件", tone: .concise)))
+        XCTAssertEqual(router.route("/翻译 你好"), .ai(.translate("你好")))
+    }
 }

@@ -4,19 +4,48 @@ import WidgetKit
 @main
 struct InputMethodWidgetBundle: WidgetBundle {
     var body: some Widget {
-        InputMethodShortcutWidget()
+        AIShortcutWidget()
+        PrivacyShortcutWidget()
+        SettingsShortcutWidget()
     }
 }
 
-struct InputMethodShortcutWidget: Widget {
-    private let kind = "InputMethodShortcuts"
+/// 三个入口分别作为独立 Widget 暴露，用户可自行选择并固定，不再按时间轮换。
+struct AIShortcutWidget: Widget {
+    private let kind = "InputMethodAIShortcut"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: ShortcutTimelineProvider()) { entry in
+        StaticConfiguration(kind: kind, provider: ShortcutTimelineProvider(shortcut: .askAI)) { entry in
             ShortcutWidgetView(entry: entry)
         }
-        .configurationDisplayName("灵犀快捷入口")
-        .description("快速打开灵犀设置与常用功能")
+        .configurationDisplayName("AI 助手")
+        .description("固定打开灵犀 AI 与提供方设置")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct PrivacyShortcutWidget: Widget {
+    private let kind = "InputMethodPrivacyShortcut"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ShortcutTimelineProvider(shortcut: .privacyMode)) { entry in
+            ShortcutWidgetView(entry: entry)
+        }
+        .configurationDisplayName("隐私模式")
+        .description("固定打开灵犀隐私与会话设置")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct SettingsShortcutWidget: Widget {
+    private let kind = "InputMethodSettingsShortcut"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ShortcutTimelineProvider(shortcut: .openSettings)) { entry in
+            ShortcutWidgetView(entry: entry)
+        }
+        .configurationDisplayName("灵犀设置")
+        .description("固定打开灵犀设置首页")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -27,21 +56,18 @@ struct ShortcutEntry: TimelineEntry {
 }
 
 struct ShortcutTimelineProvider: TimelineProvider {
+    let shortcut: WidgetShortcut
+
     func placeholder(in context: Context) -> ShortcutEntry {
-        ShortcutEntry(date: Date(), shortcut: .openSettings)
+        ShortcutEntry(date: Date(), shortcut: shortcut)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ShortcutEntry) -> Void) {
-        completion(ShortcutEntry(date: Date(), shortcut: .openSettings))
+        completion(ShortcutEntry(date: Date(), shortcut: shortcut))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ShortcutEntry>) -> Void) {
-        let entries = [
-            ShortcutEntry(date: Date(), shortcut: .openSettings),
-            ShortcutEntry(date: Date().addingTimeInterval(300), shortcut: .askAI),
-            ShortcutEntry(date: Date().addingTimeInterval(600), shortcut: .privacyMode)
-        ]
-        completion(Timeline(entries: entries, policy: .atEnd))
+        completion(Timeline(entries: [ShortcutEntry(date: Date(), shortcut: shortcut)], policy: .never))
     }
 }
 
@@ -58,6 +84,7 @@ struct ShortcutWidgetView: View {
                 Text(entry.shortcut.deepLinkSubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding()
@@ -79,14 +106,6 @@ extension WidgetShortcut {
         case .askAI: return "sparkles"
         case .privacyMode: return "hand.raised"
         case .openSettings: return "gearshape"
-        }
-    }
-
-    var hotkeyAction: HotkeyAction {
-        switch self {
-        case .askAI: return .askAI
-        case .privacyMode: return .privacyMode
-        case .openSettings: return .switchPersona
         }
     }
 }

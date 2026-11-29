@@ -74,6 +74,12 @@ public final class MenuBarController: NSObject {
             name: .macPrivacyStatusCleared,
             object: nil
         )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(configurationDidChange(_:)),
+            name: ConfigDidChangeNotification.name,
+            object: nil
+        )
 
         refreshPermissionState()
         loadConfiguration()
@@ -297,6 +303,10 @@ public final class MenuBarController: NSObject {
     @objc private func privacyStatusCleared(_ notification: Notification) {
         blockedCategory = nil
         updateStatusTitle()
+    }
+
+    @objc private func configurationDidChange(_ notification: Notification) {
+        loadConfiguration()
     }
 
     @objc private func quitApp() {

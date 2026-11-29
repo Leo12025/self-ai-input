@@ -37,6 +37,7 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let scriptsTable = NSTableView()
 
     // 词典与手势
+    private let inputSchemePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let cloudDictCheckbox = NSButton(checkboxWithTitle: "启用云端词典", target: nil, action: nil)
     private let cloudDictEndpointField = NSTextField(string: "")
     private let userLearnCheckbox = NSButton(checkboxWithTitle: "记录用户选词", target: nil, action: nil)
@@ -62,6 +63,14 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let redactCheckbox = NSButton(checkboxWithTitle: "发送前脱敏身份证/银行卡/手机/邮箱", target: nil, action: nil)
     private let sessionContextCheckbox = NSButton(checkboxWithTitle: "允许会话上下文（姓名/项目）", target: nil, action: nil)
 
+    // 场景配置
+    private let scenesTable = NSTableView()
+    private let sceneNameField = NSTextField(string: "")
+    private let sceneAppIDsField = NSTextField(string: "")
+    private let scenePhraseGroupField = NSTextField(string: "")
+    private let sceneTonePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sceneAICommandsField = NSTextField(string: "")
+
     private let manager: ConfigManager
     private let sessionStore = SessionContextStore()
     private let secretStore = KeychainSecretStore()
@@ -72,6 +81,7 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
     private var displayedPhrases: [Phrase] = []
     private var scriptRows: [InputScript] = []
     private var providerRows: [AIProvider] = []
+    private var sceneRows: [SceneProfile] = []
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -94,12 +104,15 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         phrasesTable.identifier = NSUserInterfaceItemIdentifier("phrases")
         scriptsTable.identifier = NSUserInterfaceItemIdentifier("scripts")
         providersTable.identifier = NSUserInterfaceItemIdentifier("providers")
+        scenesTable.identifier = NSUserInterfaceItemIdentifier("scenes")
         configureColumns(variablesTable, titles: ["变量名", "值"], widths: [240, 480])
         configureColumns(phrasesTable, titles: ["关键词", "展开", "分组", "启用", "模式"],
                          widths: [110, 260, 90, 50, 90])
         configureColumns(scriptsTable, titles: ["名称", "触发", "步骤数"], widths: [180, 140, 80])
         configureColumns(providersTable, titles: ["名称", "端点", "模型", "密钥变量"],
                          widths: [130, 260, 100, 160])
+        configureColumns(scenesTable, titles: ["名称", "App ID 规则", "短语组", "语气", "AI 命令"],
+                         widths: [100, 240, 90, 70, 180])
 
         let tabView = NSTabView(frame: NSRect(x: 0, y: 0, width: 800, height: 620))
         tabView.addTabViewItem(tabItem(title: "基础", view: basicTab()))
@@ -108,6 +121,7 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         tabView.addTabViewItem(tabItem(title: "词典与手势", view: dictionaryTab()))
         tabView.addTabViewItem(tabItem(title: "AI 高级", view: advancedAITab()))
         tabView.addTabViewItem(tabItem(title: "隐私与会话", view: privacyTab()))
+        tabView.addTabViewItem(tabItem(title: "场景配置", view: sceneTab()))
 
         let scroll = NSScrollView(frame: bounds)
         scroll.hasVerticalScroller = true
@@ -244,7 +258,10 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     private func dictionaryTab() -> NSView {
         cloudDictEndpointField.placeholderString = "https://example.com/dictionary?pinyin="
+        inputSchemePopup.addItems(withTitles: InputScheme.allCases.map(\.title))
         let stack = verticalStack()
+        stack.addArrangedSubview(sectionTitle("输入方案"))
+        stack.addArrangedSubview(row(title: "方案", field: inputSchemePopup))
         stack.addArrangedSubview(sectionTitle("云端词典"))
         stack.addArrangedSubview(cloudDictCheckbox)
         stack.addArrangedSubview(row(title: "Endpoint", field: cloudDictEndpointField))
@@ -300,6 +317,43 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         stack.addArrangedSubview(sessionContextCheckbox)
         stack.addArrangedSubview(button("清除会话上下文", #selector(clearSessionContext)))
         let note = NSTextField(labelWithString: "隐私拦截时不会调用云端 AI；自动字段检测与手动隐私模式同时生效。")
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(note)
+        return wrapped(stack)
+    }
+
+    private func sceneTab() -> NSView {
+        sceneNameField.placeholderString = "场景名称"
+        sceneAppIDsField.placeholderString = "App ID，逗号分隔，支持前缀 * 通配"
+        scenePhraseGroupField.placeholderString = "短语组，例如 工作（留空回退默认组）"
+        sceneAICommandsField.placeholderString = "AI 命令，逗号分隔，例如 /写,/总结（留空不限制）"
+        sceneTonePopup.addItems(withTitles: ["简洁", "正式", "轻松", "共情", "详细"])
+
+        let stack = verticalStack()
+        stack.addArrangedSubview(sectionTitle("场景规则"))
+        stack.addArrangedSubview(tableContainer(scenesTable, height: 150))
+        let fields = NSStackView()
+        fields.orientation = .horizontal
+        fields.spacing = 6
+        fields.addArrangedSubview(sceneNameField)
+        fields.addArrangedSubview(sceneAppIDsField)
+        stack.addArrangedSubview(fields)
+        let detailFields = NSStackView()
+        detailFields.orientation = .horizontal
+        detailFields.spacing = 6
+        detailFields.addArrangedSubview(scenePhraseGroupField)
+        detailFields.addArrangedSubview(sceneTonePopup)
+        detailFields.addArrangedSubview(sceneAICommandsField)
+        stack.addArrangedSubview(detailFields)
+        let actions = NSStackView()
+        actions.orientation = .horizontal
+        actions.spacing = 6
+        actions.addArrangedSubview(button("添加场景", #selector(addScene)))
+        actions.addArrangedSubview(button("保存场景编辑", #selector(updateScene)))
+        actions.addArrangedSubview(button("删除场景", #selector(deleteScene)))
+        stack.addArrangedSubview(actions)
+        let note = NSTextField(labelWithString: "场景按列表顺序匹配；AI 命令为空表示该场景不限制命令。")
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
         stack.addArrangedSubview(note)
@@ -416,8 +470,10 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         phraseRows = configuration.phrases
         scriptRows = configuration.scripts
         providerRows = configuration.ai.providers
+        sceneRows = configuration.sceneProfiles
         refreshPhraseFilter()
 
+        inputSchemePopup.selectItem(at: Self.inputSchemeIndex(configuration.inputScheme))
         cloudDictCheckbox.state = configuration.cloudDictionary.enabled ? .on : .off
         cloudDictEndpointField.stringValue = configuration.cloudDictionary.endpointURL ?? ""
         userLearnCheckbox.state = configuration.userDictionary.learningEnabled ? .on : .off
@@ -436,7 +492,7 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         redactCheckbox.state = configuration.privacy.redactBeforeSend ? .on : .off
         sessionContextCheckbox.state = configuration.privacy.sessionContextEnabled ? .on : .off
 
-        [variablesTable, phrasesTable, scriptsTable, providersTable].forEach { $0.reloadData() }
+        [variablesTable, phrasesTable, scriptsTable, providersTable, scenesTable].forEach { $0.reloadData() }
         statusLabel.stringValue = "已加载配置 · \(Self.modeDescription(configuration: configuration.ai, secrets: secretStore))"
     }
 
@@ -458,6 +514,8 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
                 }
                 updated.customVariables = variables
                 updated.scripts = self.scriptRows
+                updated.sceneProfiles = self.sceneRows
+                updated.inputScheme = Self.inputScheme(at: self.inputSchemePopup.indexOfSelectedItem)
 
                 updated.cloudDictionary = CloudDictionaryConfiguration(
                     enabled: self.cloudDictCheckbox.state == .on,
@@ -498,6 +556,7 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
                 }
 
                 let saved = try await self.manager.save(updated)
+                Self.postConfigurationDidChange()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.configuration = saved
@@ -519,6 +578,23 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         return name?.isEmpty == false ? name! : "INPUT_METHOD_AI_API_KEY"
     }
 
+    /// 保存成功后广播给菜单宿主、输入法等进程；ConfigManager 本身不主动 post，避免自身写回形成环路。
+    private static func postConfigurationDidChange() {
+        ConfigDidChangeNotification.post()
+        DistributedNotificationCenter.default().postNotificationName(
+            ConfigDidChangeNotification.name,
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+    }
+
+    private static func splitList(_ text: String) -> [String] {
+        text.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     private static func modeDescription(
         configuration: AIConfiguration,
         secrets: any SecretStoring
@@ -530,6 +606,15 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
     private static func optional(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func inputScheme(at index: Int) -> InputScheme {
+        guard InputScheme.allCases.indices.contains(index) else { return .pinyin }
+        return InputScheme.allCases[index]
+    }
+
+    private static func inputSchemeIndex(_ scheme: InputScheme) -> Int {
+        InputScheme.allCases.firstIndex(of: scheme) ?? 0
     }
 
     private static let tones: [Tone] = [.concise, .formal, .relaxed, .empathetic, .detailed]
@@ -580,6 +665,7 @@ extension SettingsPanelView {
         case "phrases": return displayedPhrases.count
         case "scripts": return scriptRows.count
         case "providers": return providerRows.count
+        case "scenes": return sceneRows.count
         default: return 0
         }
     }
@@ -618,6 +704,16 @@ extension SettingsPanelView {
             case 2: return provider.model
             default: return provider.apiKeyEnvironmentVariable ?? ""
             }
+        case "scenes":
+            guard sceneRows.indices.contains(row) else { return nil }
+            let scene = sceneRows[row]
+            switch index {
+            case 0: return scene.name
+            case 1: return scene.appIdentifiers.joined(separator: ", ")
+            case 2: return scene.phraseGroup
+            case 3: return scene.tone.rawValue
+            default: return scene.aiCommands.joined(separator: ", ")
+            }
         default:
             return nil
         }
@@ -642,6 +738,14 @@ extension SettingsPanelView {
         if table === variablesTable, variableRows.indices.contains(row) {
             variableKeyField.stringValue = variableRows[row].key
             variableValueField.stringValue = variableRows[row].value
+        }
+        if table === scenesTable, sceneRows.indices.contains(row) {
+            let scene = sceneRows[row]
+            sceneNameField.stringValue = scene.name
+            sceneAppIDsField.stringValue = scene.appIdentifiers.joined(separator: ", ")
+            scenePhraseGroupField.stringValue = scene.phraseGroup
+            sceneTonePopup.selectItem(at: Self.toneIndex(scene.tone))
+            sceneAICommandsField.stringValue = scene.aiCommands.joined(separator: ", ")
         }
     }
 }
@@ -793,6 +897,64 @@ extension SettingsPanelView {
         let index = activeProviderPopup.indexOfSelectedItem
         guard index > 0, providerRows.indices.contains(index - 1) else { return nil }
         return providerRows[index - 1].id
+    }
+
+    @objc private func addScene() {
+        let name = sceneNameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { status("请输入场景名称"); return }
+        let scene = SceneProfile(
+            name: name,
+            appIdentifiers: Self.splitList(sceneAppIDsField.stringValue),
+            phraseGroup: Self.splitList(scenePhraseGroupField.stringValue).first ?? "默认",
+            tone: Self.tone(at: sceneTonePopup.indexOfSelectedItem),
+            aiCommands: Self.splitList(sceneAICommandsField.stringValue)
+        )
+        sceneRows.append(scene)
+        persistScenes(success: "场景已添加并生效")
+    }
+
+    @objc private func updateScene() {
+        let row = scenesTable.selectedRow
+        guard sceneRows.indices.contains(row) else { status("请先选择场景"); return }
+        let name = sceneNameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { status("请输入场景名称"); return }
+        sceneRows[row] = SceneProfile(
+            id: sceneRows[row].id,
+            name: name,
+            appIdentifiers: Self.splitList(sceneAppIDsField.stringValue),
+            phraseGroup: Self.splitList(scenePhraseGroupField.stringValue).first ?? "默认",
+            tone: Self.tone(at: sceneTonePopup.indexOfSelectedItem),
+            aiCommands: Self.splitList(sceneAICommandsField.stringValue)
+        )
+        persistScenes(success: "场景编辑已保存并生效")
+    }
+
+    @objc private func deleteScene() {
+        let row = scenesTable.selectedRow
+        guard sceneRows.indices.contains(row) else { status("请先选择场景"); return }
+        sceneRows.remove(at: row)
+        persistScenes(success: "场景已删除并生效")
+    }
+
+    private func persistScenes(success: String) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let saved = try await self.manager.updateSceneProfiles(self.sceneRows)
+                Self.postConfigurationDidChange()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.configuration = saved
+                    self.sceneRows = saved.sceneProfiles
+                    self.scenesTable.reloadData()
+                    self.status(success)
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    self?.status("场景保存失败：\(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     @objc private func clearUserDictionary() {

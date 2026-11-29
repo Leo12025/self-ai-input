@@ -1,6 +1,16 @@
 import AppKit
 import InputMethodKit
 
+/// IMKTextInput 的 Swift 接口未暴露 setSelectedRange:，对实现该方法的客户端按 ObjC 选择器调用。
+@objc private protocol IMKSelectionSettable: AnyObject {
+    func setSelectedRange(_ range: NSRange)
+}
+
+/// NSTextInputClient 客户端普遍实现 doCommandBySelector:，用于光标移动降级。
+@objc private protocol IMKCommandDispatching: AnyObject {
+    func doCommandBySelector(_ selector: Selector)
+}
+
 @objc(InputMethodController)
 public final class InputMethodController: IMKInputController {
     private var composition = ""
@@ -9,7 +19,7 @@ public final class InputMethodController: IMKInputController {
     private var commandRouter = CommandRouter()
     private var privacyGuard = PrivacyGuard()
     private var sceneEngine = SceneProfileEngine()
-    private let pinyinEngine = PinyinEngine()
+    private var pinyinEngine = PinyinEngine()
     private var aiService: any AICommandServicing = MockAIService()
     private let configManager: ConfigManager
     private let sessionContextStore = SessionContextStore()
@@ -48,12 +58,23 @@ public final class InputMethodController: IMKInputController {
             )
         }
 
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(configurationDidChange(_:)),
+            name: ConfigDidChangeNotification.name,
+            object: nil
+        )
         reloadConfiguration()
     }
 
     deinit {
+        DistributedNotificationCenter.default().removeObserver(self)
         candidatePanel.hide()
         aiPanel.hide()
+    }
+
+    @objc private func configurationDidChange(_ notification: Notification) {
+        reloadConfiguration()
     }
 
     private func reloadConfiguration() {
@@ -75,6 +96,8 @@ public final class InputMethodController: IMKInputController {
                 self.commandRouter = router
                 self.sceneEngine = scene
                 self.aiService = service
+                // 方案切换后立即用新引擎生成候选。
+                self.pinyinEngine = PinyinEngine(scheme: configuration.inputScheme)
                 self.refreshCandidates()
             }
         }
@@ -183,7 +206,11 @@ public final class InputMethodController: IMKInputController {
             fieldType: detectedFieldType,
             detectedFieldType: detectedFieldType
         )
-        let route = commandRouter.route(source, fieldType: detectedFieldType)
+        let route = commandRouter.route(
+            source,
+            fieldType: detectedFieldType,
+            appIdentifier: snapshot.appIdentifier
+        )
 
         let stats = efficiencyStats
         let statisticsSensitive = !decision.allowed || detectedFieldType != nil
@@ -248,8 +275,8 @@ public final class InputMethodController: IMKInputController {
                     isSensitive: statisticsSensitive
                 )
             }
-            insertExpansion(expansion.text)
             clearComposition()
+            insertExpansion(expansion)
 
         case .blocked(let category):
             showBlocked(category)
@@ -319,9 +346,9 @@ public final class InputMethodController: IMKInputController {
         let phraseEngine = PhraseEngine(configuration: configuration)
         var buffer = CompositionBuffer(text: composition, phraseEngine: phraseEngine)
         if let expansion = buffer.commitOrAppend(delimiter: delimiter) {
-            insertExpansion(expansion.text)
             composition = ""
             updateMarkedText()
+            insertExpansion(expansion)
             refreshCandidates()
             return true
         }
@@ -498,6 +525,49 @@ public final class InputMethodController: IMKInputController {
         }
         let parts = text.split(separator: "{cursor}", omittingEmptySubsequences: false).map(String.init)
         client()?.insertText(parts.joined(), replacementRange: NSMakeRange(NSNotFound, 0))
+    }
+
+    /// 短语展开专用路径：上屏后把光标放到 PhraseEngine 已计算好的 cursorOffset。
+    private func insertExpansion(_ result: ExpansionResult) {
+        guard let offset = result.cursorOffset else {
+            insertExpansion(result.text)
+            return
+        }
+
+        var previousLocation: Int?
+        if let previousSelection = client()?.selectedRange(),
+           previousSelection.location != NSNotFound {
+            previousLocation = previousSelection.location
+        }
+        client()?.insertText(result.text, replacementRange: NSMakeRange(NSNotFound, 0))
+
+        let clampedOffset = min(max(offset, 0), result.text.count)
+        let trailingCount = result.text.count - clampedOffset
+        guard trailingCount > 0, let target = client() else { return }
+
+        let base: Int?
+        if let previousLocation {
+            base = previousLocation
+        } else {
+            let current = target.selectedRange()
+            base = current.location != NSNotFound
+                ? current.location + current.length - result.text.utf16.count
+                : nil
+        }
+
+        if let base, base >= 0, let settable = target as? IMKSelectionSettable {
+            let utf16Offset = result.text.prefix(clampedOffset).utf16.count
+            settable.setSelectedRange(NSMakeRange(base + utf16Offset, 0))
+            return
+        }
+
+        // 部分客户端不实现 setSelectedRange:，退化为按字符左移光标。
+        if let dispatcher = target as? IMKCommandDispatching {
+            let moveLeft = NSSelectorFromString("moveLeft:")
+            for _ in 0..<trailingCount {
+                dispatcher.doCommandBySelector(moveLeft)
+            }
+        }
     }
 
     private func deleteBackward() {

@@ -38,6 +38,7 @@ public struct DefaultVariableResolver: VariableResolver {
 public struct PhraseEngine: Sendable {
     public let configuration: InputConfiguration
     private let resolver: any VariableResolver
+    private let sceneEngine: SceneProfileEngine
 
     public init(
         configuration: InputConfiguration = .default,
@@ -45,14 +46,24 @@ public struct PhraseEngine: Sendable {
     ) {
         self.configuration = configuration
         self.resolver = resolver
+        self.sceneEngine = SceneProfileEngine(profiles: configuration.sceneProfiles)
     }
 
-    public func expand(_ buffer: String, hasDelimiter: Bool = false) -> ExpansionResult? {
+    /// `appIdentifier` 为空时保持旧行为（遍历全部短语）；传入时只使用场景配置的短语组，
+    /// 场景组没有启用短语时回退到“默认”组。
+    public func expand(
+        _ buffer: String,
+        hasDelimiter: Bool = false,
+        appIdentifier: String? = nil
+    ) -> ExpansionResult? {
         guard !buffer.isEmpty else { return nil }
 
         let prefix = configuration.phrasePrefix
+        let candidates = appIdentifier == nil
+            ? configuration.phrases
+            : phrases(forGroup: sceneEngine.phraseGroup(for: appIdentifier))
         var best: (phrase: Phrase, length: Int, order: Int, isRegex: Bool)?
-        for (order, phrase) in configuration.phrases.enumerated() {
+        for (order, phrase) in candidates.enumerated() {
             guard phrase.isEnabled else { continue }
 
             let length: Int?
@@ -104,6 +115,14 @@ public struct PhraseEngine: Sendable {
             }
         }
         return ExpansionResult(text: finalText, cursorOffset: cursorOffset, matchedKeyword: phrase.keyword)
+    }
+
+    private func phrases(forGroup group: String) -> [Phrase] {
+        let enabled = configuration.phrases.filter(\.isEnabled)
+        let groupName = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidates = enabled.filter { $0.group == groupName }
+        if !candidates.isEmpty { return candidates }
+        return enabled.filter { $0.group == "默认" }
     }
 
     // MARK: - Variables

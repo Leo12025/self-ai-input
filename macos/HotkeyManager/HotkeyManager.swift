@@ -142,7 +142,7 @@ public final class HotkeyManager {
         if flags.contains(.maskCommand) { modifiers.insert(.command) }
 
         let rawKeyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        let combo = HotkeyCombo(modifiers: modifiers, key: keyName(for: UInt16(rawKeyCode)))
+        let combo = HotkeyCombo(modifiers: modifiers, key: HotkeyCombo.keyName(for: UInt16(rawKeyCode)))
         guard let action = comboActions[combo] else { return }
         DispatchQueue.main.async { [weak self] in
             self?.handler(action)
@@ -168,36 +168,6 @@ public final class HotkeyManager {
         lastEdgeTrigger = now
         DispatchQueue.main.async { [weak self] in
             self?.handler(.aiPanel)
-        }
-    }
-
-    private func keyName(for keyCode: UInt16) -> String {
-        switch keyCode {
-        case 0: return "a"
-        case 1: return "s"
-        case 2: return "d"
-        case 3: return "f"
-        case 4: return "h"
-        case 5: return "g"
-        case 6: return "z"
-        case 7: return "x"
-        case 8: return "c"
-        case 9: return "v"
-        case 11: return "b"
-        case 12: return "q"
-        case 13: return "w"
-        case 14: return "e"
-        case 15: return "r"
-        case 16: return "y"
-        case 17: return "t"
-        case 18: return "1"
-        case 19: return "2"
-        case 20: return "3"
-        case 35: return "p"
-        case 38: return "j"
-        case 40: return "k"
-        case 49: return "space"
-        default: return "key\(keyCode)"
         }
     }
 }
