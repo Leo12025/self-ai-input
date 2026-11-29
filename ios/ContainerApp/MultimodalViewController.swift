@@ -913,6 +913,7 @@ final class MultimodalViewController: UIViewController,
 
     private func accept(result: RecognitionResult) {
         currentResult = result
+        Task { await EfficiencyStatsStore.shared.recordRecognition(source: result.source) }
         lastAIOutput = nil
         resultTextView.text = result.text
         resultMetaLabel.text = Self.metadata(for: result)

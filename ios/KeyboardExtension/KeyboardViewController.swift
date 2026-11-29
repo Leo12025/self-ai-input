@@ -704,11 +704,20 @@ public final class KeyboardViewController: UIInputViewController,
 
     private func insertCandidate(_ candidate: String) {
         let pinyin = composition.text
+        let isSensitive = statisticsSensitive
         let parts = candidate.split(separator: "{cursor}", omittingEmptySubsequences: false).map(String.init)
-        textDocumentProxy.insertText(parts.joined())
+        let insertedText = parts.joined()
+        textDocumentProxy.insertText(insertedText)
         if parts.count > 1 {
             let trailing = parts.dropFirst().joined().count
             textDocumentProxy.adjustTextPosition(byCharacterOffset: -trailing)
+        }
+        Task {
+            await EfficiencyStatsStore.shared.recordCommit(
+                characterCount: insertedText.count,
+                category: .plain,
+                isSensitive: isSensitive
+            )
         }
         composition.clear()
         if configuration.userDictionary.learningEnabled {
@@ -718,10 +727,19 @@ public final class KeyboardViewController: UIInputViewController,
     }
 
     private func insertExpansion(_ result: ExpansionResult) {
+        let isSensitive = statisticsSensitive
         textDocumentProxy.insertText(result.text)
         if let offset = result.cursorOffset {
             let trailing = max(0, result.text.count - offset)
             if trailing > 0 { textDocumentProxy.adjustTextPosition(byCharacterOffset: -trailing) }
+        }
+        Task {
+            await EfficiencyStatsStore.shared.recordCommit(
+                characterCount: result.text.count,
+                category: .phrase,
+                phraseKeyword: isSensitive ? nil : result.matchedKeyword,
+                isSensitive: isSensitive
+            )
         }
         composition.clear()
         updateSuggestions()
@@ -1139,12 +1157,28 @@ public final class KeyboardViewController: UIInputViewController,
             showStatus("暂无 AI 结果")
             return
         }
+        let commandName = request.command.caseName
+        let estimatedSeconds = request.command.estimatedSavedSeconds
+        let insertedCharacters = result.text.count
+        let recordAppliedAI = {
+            Task {
+                await EfficiencyStatsStore.shared.recordCommit(characterCount: insertedCharacters, category: .ai)
+                await EfficiencyStatsStore.shared.recordAIUsage(
+                    command: commandName,
+                    estimatedSavedSeconds: estimatedSeconds,
+                    applied: true,
+                    usedFallback: false
+                )
+            }
+        }
         switch action {
         case .insert:
             textDocumentProxy.insertText(result.text)
             composition.clear()
+            recordAppliedAI()
         case .replaceSelection:
             replaceText(request.sourceText, with: result.text, usesSelection: request.usesSelection)
+            recordAppliedAI()
         case .copy:
             UIPasteboard.general.string = result.text
             showStatus("已复制 AI 结果")
@@ -1188,6 +1222,7 @@ public final class KeyboardViewController: UIInputViewController,
             detectedFieldType: detected
         )
         guard decision.allowed else {
+            Task { await EfficiencyStatsStore.shared.recordBlocked() }
             showStatus("隐私拦截：\(decision.blockedCategory?.rawValue ?? "敏感内容")")
             return
         }
@@ -1373,6 +1408,11 @@ public final class KeyboardViewController: UIInputViewController,
             return
         }
         textDocumentProxy.insertText(text)
+    }
+
+    private var statisticsSensitive: Bool {
+        configuration.privacy.privacyModeEnabled
+            || FieldTypeDetector.detect(text: hostContextText(), appIdentifier: nil) != nil
     }
 
     private func hostContextText() -> String {

@@ -768,6 +768,16 @@ public final class ContainerSettingsViewController: UIViewController, UIDocument
                     }
                 ),
                 .detail(
+                    title: "效率看板",
+                    detail: "本地统计 · 打字速度 / AI 节省时间 / TOP 短语",
+                    handler: { [weak self] in
+                        guard let self else { return }
+                        let controller = EfficiencyDashboardViewController()
+                        self.present(UINavigationController(rootViewController: controller), animated: true)
+                        self.form.setStatus("已打开效率看板")
+                    }
+                ),
+                .detail(
                     title: "短语前缀与自定义变量",
                     detail: configuration.phrasePrefix.isEmpty ? "未设置前缀" : "前缀 \(configuration.phrasePrefix)",
                     handler: { [weak self] in
