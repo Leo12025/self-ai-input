@@ -305,7 +305,7 @@ private class FormViewController: UIViewController, ConfigurationConsumer, UITab
             guard let self else { return }
             do {
                 try await operation()
-                ConfigDidChangeNotification.post()
+                ConfigDidChangeNotification.postCrossProcess()
                 let updated = await self.manager.current()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
@@ -1006,7 +1006,7 @@ public final class ContainerSettingsViewController: UIViewController, UIDocument
             guard let self else { return }
             do {
                 let updated = try await self.manager.importJSON(data)
-                ConfigDidChangeNotification.post()
+                ConfigDidChangeNotification.postCrossProcess()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.configuration = updated
@@ -1344,7 +1344,7 @@ private final class PhraseListViewController: UITableViewController, Configurati
             guard let self else { return }
             do {
                 let saved = try await self.manager.save(updated)
-                ConfigDidChangeNotification.post()
+                ConfigDidChangeNotification.postCrossProcess()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.configuration = saved
@@ -1544,7 +1544,7 @@ private final class SceneProfileListViewController: UITableViewController, Confi
             guard let self else { return }
             do {
                 let saved = try await manager.updateSceneProfiles(profiles)
-                ConfigDidChangeNotification.post()
+                ConfigDidChangeNotification.postCrossProcess()
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.configuration = saved

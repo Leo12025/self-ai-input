@@ -110,10 +110,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p artifacts dmg/Lingxi
+          mkdir -p artifacts dmg/Lingxi/iOS-Simulator
           cp -R build/Release/InputMethod.bundle dmg/Lingxi/
           cp -R build/Release/InputMethodSettings.app dmg/Lingxi/
           cp -R build/Release/MenuBarApp.app dmg/Lingxi/
+          cp -R build/Release-iphonesimulator/InputMethodContainer.app dmg/Lingxi/iOS-Simulator/
 
           cat > "dmg/Lingxi/安装输入法.command" <<'SCRIPT'
           #!/usr/bin/env bash
@@ -147,6 +148,7 @@ jobs:
           2. 双击「安装输入法.command」。
           3. 到 系统设置 → 键盘 → 输入法 中添加「InputMethod」输入源。
           4. 设置 App 和菜单栏 App 会复制到 ~/Applications 并自动启动。
+          5. iOS-Simulator/InputMethodContainer.app 仅供 Xcode 模拟器安装，不是真机 IPA。
           README
 
           hdiutil create \

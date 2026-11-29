@@ -110,12 +110,14 @@ public struct PinyinEngine: Sendable {
 
     // MARK: - Input schemes
 
-    /// 微软拼音风格双拼：首键为声母，第二键为韵母；zh/ch/sh 对应 v/i/u，
-    /// 零声母用 o 占位，ing 用 `;`。韵母键位参考微软双拼通用键位图：
+    /// 微软拼音风格双拼补全版：首键为声母，第二键为韵母；zh/ch/sh 对应 v/i/u，
+    /// 零声母用 o 占位，ing 用 `;`。韵母键位以微软双拼完整键位图为准：
     /// a, o(o/uo), e, i, u, y(uai/ü), l(ai), z(ei), k(ao), b(ou),
-    /// j(an), f(en), h(ang), g(eng), r(uan), m(ian), d(iang/uang),
-    /// ;(ing), s(ong/iong), x(ie), c(iao), t(ue), p(un), q(iu), w(ua/ia)。
-    /// 一音多键位（如 uang/iang）按内置音节表选择合法读音；无法组成完整音节时返回空。
+    /// j(an), f(en), h(ang), g(eng), r(uan/üan/er), m(ian), d(iang/uang),
+    /// ;(ing), s(ong/iong), x(ie), c(iao), t(ue/üe), p(un/ün), q(iu), w(ua/ia),
+    /// v(ui), n(in)。另在 u/i 键补 ui、f 键补 in 作为兼容写法，单韵母始终排在前面。
+    /// 一音多键位（如 uang/iang、u/ui、en/in）按内置音节表选择合法读音；
+    /// 无法组成完整音节时返回空，不会让后列韵母覆盖单韵母的既有读音。
     private static let shuangpinInitials: [Character: String] = [
         "b": "b", "p": "p", "m": "m", "f": "f", "d": "d", "t": "t",
         "n": "n", "l": "l", "g": "g", "k": "k", "h": "h", "j": "j",
@@ -125,12 +127,13 @@ public struct PinyinEngine: Sendable {
     ]
 
     private static let shuangpinFinals: [Character: [String]] = [
-        "a": ["a"], "o": ["o", "uo"], "e": ["e"], "i": ["i"], "u": ["u"],
+        "a": ["a"], "o": ["o", "uo"], "e": ["e"], "i": ["i", "ui"], "u": ["u", "ui"],
         "y": ["uai", "ü"], "l": ["ai"], "z": ["ei"], "k": ["ao"], "b": ["ou"],
-        "j": ["an"], "f": ["en"], "h": ["ang"], "g": ["eng"],
-        "r": ["uan", "üan"], "m": ["ian"], "d": ["iang", "uang"],
+        "j": ["an"], "f": ["en", "in"], "h": ["ang"], "g": ["eng"],
+        "r": ["uan", "üan", "er"], "m": ["ian"], "d": ["iang", "uang"],
         ";": ["ing"], "s": ["ong", "iong"], "x": ["ie"], "c": ["iao"],
-        "t": ["ue", "üe"], "p": ["un", "ün"], "q": ["iu"], "w": ["ua", "ia"]
+        "t": ["ue", "üe"], "p": ["un", "ün"], "q": ["iu"], "w": ["ua", "ia"],
+        "v": ["ui"], "n": ["in"]
     ]
 
     private static func decodeShuangpin(_ buffer: String) -> String? {
@@ -169,17 +172,36 @@ public struct PinyinEngine: Sendable {
         }
     }
 
-    /// 五笔内置表只覆盖 25 个一级简码和少量常见多码示例，不是完整码表；
-    /// 需要完整覆盖时用 `init(scheme:wubiDictionary:)` 注入或替换码表。
+    /// 五笔 86 内置常用字表：25 个一级简码、常见二级简码、键名全码与高频字，
+    /// 仍是常用字集而非完整 86 码表；需要完整覆盖时用
+    /// `init(scheme:wubiDictionary:)` 注入或替换码表（注入项优先）。
     private static let builtInWubiDictionary: [String: [String]] = [
+        // 一级简码
         "g": ["一"], "f": ["地"], "d": ["在"], "s": ["要"], "a": ["工"],
         "h": ["上"], "j": ["是"], "k": ["中"], "l": ["国"], "m": ["同"],
         "t": ["和"], "r": ["的"], "e": ["有"], "w": ["人"], "q": ["我"],
         "y": ["主"], "u": ["产"], "i": ["不"], "o": ["为"], "p": ["这"],
         "n": ["民"], "b": ["了"], "v": ["发"], "c": ["以"], "x": ["经"],
+
+        // 二级简码与常见多码
         "gg": ["五"], "dd": ["大"], "ss": ["林"], "jj": ["日"], "kk": ["口"],
         "ll": ["田"], "mm": ["山"], "ee": ["月"], "ww": ["从"], "qq": ["金"],
-        "vv": ["女"], "yy": ["文"], "vb": ["好"], "wqi": ["你"]
+        "vv": ["女"], "yy": ["文"], "vb": ["好"], "wqi": ["你"],
+
+        // 键名/成字字根全码（86）
+        "gggg": ["王"], "ffff": ["土"], "dddd": ["大"], "ssss": ["木"], "aaaa": ["工"],
+        "hhhh": ["目"], "jjjj": ["日"], "kkkk": ["口"], "llll": ["田"], "mmmm": ["山"],
+        "tttt": ["禾"], "rrrr": ["白"], "eeee": ["月"], "wwww": ["人"], "qqqq": ["金"],
+        "yyyy": ["言"], "uuuu": ["立"], "iiii": ["水"], "oooo": ["火"], "pppp": ["之"],
+        "nnnn": ["已"], "bbbb": ["子"], "vvvv": ["女"], "cccc": ["又"],
+
+        // 高频字全码/简码（86）
+        "gdi": ["天"], "ghi": ["下"], "ihty": ["小"], "goi": ["来"], "fcu": ["去"],
+        "wfcu": ["会"], "rhfk": ["年"], "jfy": ["时"], "yukq": ["说"], "rhf": ["看"],
+        "shnu": ["想"], "wdty": ["做"], "fbn": ["地"], "dhfd": ["在"], "def": ["有"],
+        "jghu": ["是"], "khk": ["中"], "lgyi": ["国"], "mgkd": ["同"], "tkg": ["和"],
+        "rqyy": ["的"], "trnt": ["我"], "ylyi": ["为"], "ypi": ["这"], "nav": ["民"],
+        "bnh": ["了"], "nywy": ["以"], "gii": ["不"], "svf": ["要"]
     ]
 
     private static func mergedWubiDictionary(_ injected: [String: [String]]) -> [String: [String]] {

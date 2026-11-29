@@ -62,6 +62,8 @@ public final class KeyboardViewController: UIInputViewController,
     private var variantKey: String?
     private var variantSelectionIndex: Int?
     private var deleteTimer: Timer?
+    /// Darwin 跨进程配置通知观察者；viewDidLoad 注册一次，deinit 取消。
+    private var configObserver: ConfigCrossProcessObserver?
 
     private var candidateButtons: [UIButton] = []
     private var currentCandidates: [String] = []
@@ -123,6 +125,12 @@ public final class KeyboardViewController: UIInputViewController,
             name: ConfigDidChangeNotification.name,
             object: nil
         )
+        // 容器 App 在另一个进程修改配置时通过 Darwin notification 广播；主队列回调后重载配置。
+        if configObserver == nil {
+            configObserver = ConfigDidChangeNotification.observeCrossProcess(on: .main) { [weak self] in
+                self?.reloadConfiguration()
+            }
+        }
         buildUI()
         impactFeedback.prepare()
         selectionFeedback.prepare()
@@ -133,6 +141,8 @@ public final class KeyboardViewController: UIInputViewController,
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        configObserver?.cancel()
+        configObserver = nil
     }
 
     @objc private func configurationDidChange(_ notification: Notification) {
@@ -619,12 +629,24 @@ public final class KeyboardViewController: UIInputViewController,
     }
 
     private func phraseSuggestions(for text: String) -> [String] {
+        phraseSuggestions(for: text, sceneText: currentSceneText)
+    }
+
+    /// 按文本场景限定短语组；场景组没有启用短语时回退到“默认”组。
+    private func phraseSuggestions(for text: String, sceneText: String) -> [String] {
         let prefix = configuration.phrasePrefix
         if !prefix.isEmpty, !text.hasPrefix(prefix) { return [] }
         let keywordPrefix = prefix.isEmpty ? text : String(text.dropFirst(prefix.count))
-        return configuration.phrases
-            .filter { $0.isEnabled && $0.expansionMode == .immediate && $0.keyword.hasPrefix(keywordPrefix) }
-            .map { $0.expansion }
+        let matches: (String) -> [String] = { group in
+            self.configuration.phrases
+                .filter {
+                    $0.isEnabled && $0.expansionMode == .immediate
+                        && $0.group == group && $0.keyword.hasPrefix(keywordPrefix)
+                }
+                .map { $0.expansion }
+        }
+        let sceneMatches = matches(sceneEngine.phraseGroup(forText: sceneText))
+        return sceneMatches.isEmpty ? matches("默认") : sceneMatches
     }
 
     private func dedupe(_ values: [String]) -> [String] {
@@ -652,12 +674,13 @@ public final class KeyboardViewController: UIInputViewController,
     /// 个人词频 + 上下文重排；云词库在后台并入，失败或超时不影响已有候选。
     private func refreshPersonalizedCandidates(for text: String) {
         let preceding = textDocumentProxy.documentContextBeforeInput ?? ""
+        let sceneText = currentSceneText
         Task { [weak self] in
             guard let self else { return }
             let frequency = await self.userDictionaryStore.frequencyMap(for: text)
             let context = PinyinContext(precedingText: preceding, appIdentifier: nil)
             let ranked = self.pinyinEngine.candidates(for: text, context: context, userDictionary: frequency)
-            var merged = self.dedupe(self.phraseSuggestions(for: text) + ranked)
+            var merged = self.dedupe(self.phraseSuggestions(for: text, sceneText: sceneText) + ranked)
 
             if self.configuration.cloudDictionary.enabled,
                self.hasFullAccessCached,
@@ -990,10 +1013,11 @@ public final class KeyboardViewController: UIInputViewController,
 
         isRunningScript = true
         composition.clear()
+        let sceneIdentifier = currentSceneIdentifier
         let context = AIContext(
             text: text,
             selection: isSelection ? text : nil,
-            appIdentifier: nil,
+            appIdentifier: sceneIdentifier,
             tone: explicitTone ?? configuration.ai.tone
         )
         Task { [weak self] in
@@ -1069,11 +1093,16 @@ public final class KeyboardViewController: UIInputViewController,
 
     // MARK: - AI entries
 
-    /// iOS 键盘扩展无法直接读取宿主 App 的 bundle identifier；nil 时场景引擎按默认场景返回空允许列表（不限制）。
-    private var currentAppIdentifier: String? { nil }
+    /// iOS 键盘扩展无法直接读取宿主 App 的 bundle identifier，改用宿主上下文文本识别场景。
+    private var currentSceneText: String { hostContextText() }
+
+    /// 仅作为 AIContext 的场景标识；隐私检测与拼音上下文仍固定传 nil。
+    private var currentSceneIdentifier: String? {
+        TextSceneDetector.detect(in: currentSceneText)?.rawValue
+    }
 
     private var allowedAICommands: [String] {
-        sceneEngine.allowedAICommands(for: currentAppIdentifier)
+        sceneEngine.allowedAICommands(forText: currentSceneText)
     }
 
     private func filteredPanelActions(_ actions: [KeyboardPanelAction]) -> [KeyboardPanelAction] {
@@ -1259,6 +1288,9 @@ public final class KeyboardViewController: UIInputViewController,
             showStatus(localModeMessage)
             return
         }
+        let sceneText = currentSceneText
+        let sceneIdentifier = currentSceneIdentifier
+        // 隐私字段检测继续固定传 nil，场景识别不参与隐私判定。
         let detected = FieldTypeDetector.detect(text: hostContextText(), appIdentifier: nil)
         let manualFieldType = configuration.privacy.privacyModeEnabled ? "password" : nil
         let decision = privacyGuard.canUseCloud(
@@ -1287,7 +1319,7 @@ public final class KeyboardViewController: UIInputViewController,
             var context = AIContext(
                 text: sourceText,
                 selection: request.selection,
-                appIdentifier: nil,
+                appIdentifier: sceneIdentifier,
                 tone: self.explicitTone ?? self.configuration.ai.tone
             )
             if self.configuration.privacy.redactBeforeSend {
@@ -1297,7 +1329,11 @@ public final class KeyboardViewController: UIInputViewController,
             if self.configuration.privacy.sessionContextEnabled {
                 context.text = await self.sessionContextStore.apply(to: context.text)
             }
-            let prepared = self.sceneEngine.apply(to: self.redactedCommand(command), context: context, appIdentifier: nil)
+            let prepared = self.sceneEngine.apply(
+                to: self.redactedCommand(command),
+                context: context,
+                text: sceneText
+            )
 
             do {
                 let result: AIResult

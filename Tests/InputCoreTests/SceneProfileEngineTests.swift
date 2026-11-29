@@ -99,4 +99,53 @@ final class SceneProfileEngineTests: XCTestCase {
         XCTAssertFalse(restricted.isAICommandAllowed("/翻译 你好", appIdentifier: "com.example.scene"))
         XCTAssertTrue(restricted.isAICommandAllowed("/翻译 你好", appIdentifier: "com.unknown.app"))
     }
+
+    func testCustomProfileMatchesTextSceneById() {
+        let engine = SceneProfileEngine(profiles: [
+            SceneProfile(
+                id: "code",
+                name: "自定义代码",
+                phraseGroup: "自定义代码组",
+                tone: .detailed,
+                aiCommands: ["/码"]
+            )
+        ])
+
+        XCTAssertEqual(engine.profile(forText: "func login() {}").name, "自定义代码")
+        XCTAssertEqual(engine.phraseGroup(forText: "func login() {}"), "自定义代码组")
+    }
+
+    func testCustomProfileMatchesTextSceneByName() {
+        let engine = SceneProfileEngine(profiles: [
+            SceneProfile(
+                id: "custom-work",
+                name: "工作",
+                phraseGroup: "自定义工作组",
+                tone: .empathetic,
+                aiCommands: ["/总结"]
+            )
+        ])
+
+        XCTAssertEqual(engine.profile(forText: "会议纪要").id, "custom-work")
+        XCTAssertEqual(engine.phraseGroup(forText: "会议纪要"), "自定义工作组")
+    }
+
+    func testTextOverloadsForPhraseGroupCommandsAndApply() {
+        XCTAssertEqual(engine.phraseGroup(forText: "func login() {}"), "编程")
+        XCTAssertEqual(engine.phraseGroup(forText: "会议纪要"), "工作")
+        XCTAssertEqual(engine.phraseGroup(forText: "在吗"), "聊天")
+        XCTAssertEqual(engine.phraseGroup(forText: ""), "默认")
+
+        XCTAssertEqual(engine.allowedAICommands(forText: "会议纪要"), ["/写", "/总结", "/翻译"])
+        XCTAssertTrue(engine.isAICommandAllowed("/总结 周会", text: "会议纪要"))
+        XCTAssertFalse(engine.isAICommandAllowed("/高情商", text: "会议纪要"))
+
+        let applied = engine.apply(
+            to: .reply("收到", tone: .concise),
+            context: AIContext(text: "会议纪要"),
+            text: "会议纪要"
+        )
+        XCTAssertEqual(applied.command, .reply("收到", tone: .formal))
+        XCTAssertEqual(applied.context.tone, .formal)
+    }
 }

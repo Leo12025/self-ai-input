@@ -28,6 +28,18 @@ final class InputSchemeTests: XCTestCase {
         XCTAssertTrue(engine.candidates(for: "kq").isEmpty)
     }
 
+    func testShuangpinAdditionalFinals() {
+        let engine = PinyinEngine(scheme: .shuangpin)
+        // 微软双拼补全：er=or、ui=hv（v 键）、in=jn（n 键）。
+        XCTAssertTrue(engine.candidates(for: "or").contains("二"))
+        XCTAssertTrue(engine.candidates(for: "hv").contains("会"))
+        XCTAssertTrue(engine.candidates(for: "jn").contains("进"))
+        // 兼容写法不会覆盖单韵母的既有读音。
+        XCTAssertTrue(engine.candidates(for: "ni").contains("你"))
+        XCTAssertTrue(engine.candidates(for: "ff").contains("分"))
+        XCTAssertTrue(engine.candidates(for: "uu").contains("书"))
+    }
+
     func testWubiLevelOneShortCodes() {
         let engine = PinyinEngine(scheme: .wubi)
         XCTAssertEqual(engine.candidates(for: "g").first, "一")
@@ -35,6 +47,22 @@ final class InputSchemeTests: XCTestCase {
         XCTAssertEqual(engine.candidates(for: "r").first, "的")
         XCTAssertEqual(engine.candidates(for: "q").first, "我")
         XCTAssertEqual(engine.candidates(for: "gg").first, "五")
+    }
+
+    func testWubiExpandedCommonCharacters() {
+        let engine = PinyinEngine(scheme: .wubi)
+        XCTAssertEqual(engine.candidates(for: "gdi").first, "天")
+        XCTAssertEqual(engine.candidates(for: "ghi").first, "下")
+        XCTAssertEqual(engine.candidates(for: "ihty").first, "小")
+        XCTAssertEqual(engine.candidates(for: "iiii").first, "水")
+        XCTAssertEqual(engine.candidates(for: "wfcu").first, "会")
+        XCTAssertEqual(engine.candidates(for: "rhfk").first, "年")
+        XCTAssertEqual(engine.candidates(for: "jfy").first, "时")
+        XCTAssertEqual(engine.candidates(for: "yukq").first, "说")
+        XCTAssertEqual(engine.candidates(for: "rhf").first, "看")
+        XCTAssertEqual(engine.candidates(for: "shnu").first, "想")
+        XCTAssertEqual(engine.candidates(for: "wdty").first, "做")
+        XCTAssertEqual(engine.candidates(for: "gggg").first, "王")
     }
 
     func testWubiInjectedDictionaryAndUniqueCandidates() {

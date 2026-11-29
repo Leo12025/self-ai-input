@@ -19,9 +19,11 @@ public final class ShareViewController: UIViewController {
     private let commandControl = UISegmentedControl(items: ShareCommand.allCases.map(\.rawValue))
     private let closeButton = UIButton(type: .system)
     private let secretStore: KeychainSecretStore
-    /// 视图加载时同步构造，杜绝首次操作误用 Mock 的竞态。
-    private let aiService: any AICommandServicing
-    private let usesCloudAI: Bool
+    /// 初始化时同步构造，杜绝首次操作误用 Mock 的竞态；收到 Darwin 通知后按新配置重建。
+    private var aiService: any AICommandServicing
+    private var usesCloudAI: Bool
+    /// Darwin 跨进程配置通知观察者；viewDidLoad 注册一次，deinit 取消。
+    private var configObserver: ConfigCrossProcessObserver?
     private var sharedText: String?
 
     public override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
@@ -31,15 +33,10 @@ public final class ShareViewController: UIViewController {
         let configuration = Self.loadConfiguration(from: directory)
         let secretStore = KeychainSecretStore(accessGroup: AppGroup.keychainAccessGroup)
 
-        let configured = AIServiceFactory.isConfigured(configuration: configuration.ai, secrets: secretStore)
-        let service = configured
-            ? AIServiceFactory.makeService(configuration: configuration.ai, secrets: secretStore)
-            : LocalAIService()
-        // makeService 在端点无效时仍可能退回 Mock；这里统一转为显式本地后备。
-        let cloudReady = !(service is MockAIService)
+        let resolved = Self.resolveService(configuration: configuration, secretStore: secretStore)
         self.secretStore = secretStore
-        self.aiService = cloudReady ? service : LocalAIService()
-        self.usesCloudAI = cloudReady
+        self.aiService = resolved.service
+        self.usesCloudAI = resolved.usesCloudAI
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
     }
 
@@ -50,6 +47,17 @@ public final class ShareViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
+        // 容器 App 更新配置后重建 AI 服务，避免本次分享继续使用旧配置/旧密钥。
+        if configObserver == nil {
+            configObserver = ConfigDidChangeNotification.observeCrossProcess(on: .main) { [weak self] in
+                self?.reloadConfiguration()
+            }
+        }
+    }
+
+    deinit {
+        configObserver?.cancel()
+        configObserver = nil
     }
 
     public override func beginRequest(with context: NSExtensionContext) {
@@ -115,6 +123,35 @@ public final class ShareViewController: UIViewController {
               let configuration = try? JSONDecoder().decode(InputConfiguration.self, from: data)
         else { return .default }
         return configuration
+    }
+
+    private static func resolveService(
+        configuration: InputConfiguration,
+        secretStore: KeychainSecretStore
+    ) -> (service: any AICommandServicing, usesCloudAI: Bool) {
+        let configured = AIServiceFactory.isConfigured(configuration: configuration.ai, secrets: secretStore)
+        let service = configured
+            ? AIServiceFactory.makeService(configuration: configuration.ai, secrets: secretStore)
+            : LocalAIService()
+        // makeService 在端点无效时仍可能退回 Mock；这里统一转为显式本地后备。
+        let cloudReady = !(service is MockAIService)
+        return (cloudReady ? service : LocalAIService(), cloudReady)
+    }
+
+    /// Darwin 通知到达后用 App Group 中的最新配置重建 AI 服务与状态提示。
+    private func reloadConfiguration() {
+        let fallback = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = AppGroup.containerURL() ?? fallback
+        let resolved = Self.resolveService(
+            configuration: Self.loadConfiguration(from: directory),
+            secretStore: secretStore
+        )
+        aiService = resolved.service
+        usesCloudAI = resolved.usesCloudAI
+        if sharedText == nil {
+            statusLabel.text = idleStatusText
+        }
     }
 
     private var selectedCommand: ShareCommand {

@@ -1,4 +1,10 @@
+import Dispatch
 import Foundation
+#if canImport(Darwin)
+import Darwin
+// notify_post / notify_register_dispatch / notify_cancel 位于独立的 notify C 模块。
+import notify
+#endif
 
 public enum ExpansionMode: String, Codable, Sendable {
     case immediate
@@ -29,13 +35,70 @@ public enum InputScheme: String, Codable, Sendable, CaseIterable, Equatable {
 }
 
 /// 配置保存后由设置界面广播的统一通知名。
-/// macOS 通过 DistributedNotificationCenter 跨进程投递，iOS 通过 NotificationCenter 投递。
+/// macOS 通过 DistributedNotificationCenter 跨进程投递，iOS 通过 Darwin notification 跨进程投递。
 public enum ConfigDidChangeNotification {
     public static let name = Notification.Name("com.leo12025.inputmethod.config.didChange")
+
+    /// iOS 容器 App → 键盘/分享扩展的跨进程广播名，与进程内 Notification.Name 分开。
+    public static let darwinName = "com.leo12025.inputmethod.config.didchange.darwin"
 
     /// 同进程内投递；macOS 调用方还需另行 post 到 DistributedNotificationCenter。
     public static func post() {
         NotificationCenter.default.post(name: name, object: nil)
+    }
+
+    /// 同进程投递 + Darwin 广播；iOS 容器 App 保存配置后调用。
+    public static func postCrossProcess() {
+        post()
+        #if canImport(Darwin)
+        _ = darwinName.withCString { notify_post($0) }
+        #endif
+    }
+
+    /// 监听 Darwin 配置变更广播，默认在主队列回调。
+    /// 返回值持有注册 token，释放或调用 `cancel()` 后停止监听。
+    @discardableResult
+    public static func observeCrossProcess(
+        on queue: DispatchQueue = .main,
+        handler: @escaping () -> Void
+    ) -> ConfigCrossProcessObserver {
+        ConfigCrossProcessObserver(queue: queue, handler: handler)
+    }
+}
+
+/// Darwin 通知观察者；deinit 中自动 `notify_cancel`，避免注册 token 泄漏。
+public final class ConfigCrossProcessObserver {
+    #if canImport(Darwin)
+    // C 头文件中的 NOTIFY_TOKEN_INVALID / NOTIFY_STATUS_OK 未暴露给 Swift。
+    private static let invalidToken: Int32 = -1
+    private static let statusOK: UInt32 = 0
+    private var token: Int32 = ConfigCrossProcessObserver.invalidToken
+    #endif
+
+    fileprivate init(queue: DispatchQueue, handler: @escaping () -> Void) {
+        #if canImport(Darwin)
+        let status = ConfigDidChangeNotification.darwinName.withCString { name in
+            notify_register_dispatch(name, &token, queue) { _ in handler() }
+        }
+        if status != Self.statusOK {
+            token = Self.invalidToken
+        }
+        #else
+        _ = (queue, handler)
+        #endif
+    }
+
+    deinit {
+        cancel()
+    }
+
+    public func cancel() {
+        #if canImport(Darwin)
+        if token != Self.invalidToken {
+            _ = notify_cancel(token)
+            token = Self.invalidToken
+        }
+        #endif
     }
 }
 
