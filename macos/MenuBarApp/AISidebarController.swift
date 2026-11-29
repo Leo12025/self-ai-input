@@ -56,6 +56,36 @@ public final class AISidebarController: NSWindowController {
         }
     }
 
+    /// 语音/OCR 结果先进入 AI 面板，由用户选择润色/翻译/总结/回复或插入。
+    public func presentRecognition(_ result: RecognitionResult) {
+        target = MenuTextAccess.capture()
+        sourceLabel.stringValue = "识别来源：\(Self.sourceTitle(result.source)) · \(result.localeIdentifier)"
+        queryField.stringValue = "/润色 "
+        resultView.string = result.text
+        lastCommand = nil
+        statusLabel.stringValue = "识别完成；选择润色/翻译/总结/回复，或直接插入/复制"
+        positionAtScreenEdge()
+        window?.orderFront(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 显示不进入结果区的临时状态消息。
+    public func showStatus(_ text: String) {
+        statusLabel.stringValue = text
+        window?.orderFront(nil)
+    }
+
+    private static func sourceTitle(_ source: RecognitionSource) -> String {
+        switch source {
+        case .speech: return "语音听写"
+        case .clipboardImage: return "剪贴板图片"
+        case .imageFile: return "图片文件"
+        case .screenSelection: return "屏幕选区"
+        case .photoLibrary: return "相册"
+        case .camera: return "相机"
+        }
+    }
+
     public override func close() {
         window?.orderOut(nil)
     }

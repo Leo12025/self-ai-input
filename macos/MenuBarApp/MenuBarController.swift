@@ -9,6 +9,7 @@ public final class MenuBarController: NSObject {
     private let executor = MenuBarAIExecutor()
     private let sidebar = AISidebarController.shared
     private let selectionToolbar = SelectionToolbarController.shared
+    private let multimodal: MacOSMultimodalController
 
     private var privacyModeEnabled = false
     private var aiEnabled = true
@@ -19,6 +20,7 @@ public final class MenuBarController: NSObject {
     public init(hotkeyManager: HotkeyManager, configManager: ConfigManager) {
         self.hotkeyManager = hotkeyManager
         self.configManager = configManager
+        self.multimodal = MacOSMultimodalController(configManager: configManager)
         super.init()
         statusItem.button?.title = "犀"
 
@@ -29,6 +31,13 @@ public final class MenuBarController: NSObject {
         menu.addItem(menuItem(title: "选中文本工具（润色/翻译/总结/回复/复制）",
                               action: #selector(openSelectionToolbar), tag: 7))
         menu.addItem(menuItem(title: "AI 提问（菜单回退）", action: #selector(askAIFromMenu), tag: 8))
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(menuItem(title: "语音听写", action: #selector(startDictation), tag: 13))
+        menu.addItem(menuItem(title: "停止听写", action: #selector(stopDictation), tag: 14))
+        menu.addItem(menuItem(title: "OCR 剪贴板图片", action: #selector(ocrClipboardImage), tag: 15))
+        menu.addItem(menuItem(title: "OCR 图片文件", action: #selector(ocrImageFile), tag: 16))
+        menu.addItem(menuItem(title: "OCR 屏幕选区", action: #selector(ocrScreenSelection), tag: 17))
+        menu.addItem(NSMenuItem.separator())
         menu.addItem(menuItem(title: "隐私模式", action: #selector(togglePrivacyMode), tag: 2))
         menu.addItem(menuItem(title: "切换人设", action: #selector(switchPersona), tag: 9))
         menu.addItem(menuItem(title: "清除会话上下文", action: #selector(clearSessionContext), tag: 10))
@@ -105,7 +114,7 @@ public final class MenuBarController: NSObject {
         case .aiPanel:
             sidebar.open()
         case .voice:
-            sidebar.open(query: "=请把转写内容整理成通顺的中文")
+            multimodal.startDictation()
         }
         updateStatusTitle()
     }
@@ -214,6 +223,26 @@ public final class MenuBarController: NSObject {
 
     @objc private func askAIFromMenu() {
         sidebar.open(query: "=请帮我处理当前内容")
+    }
+
+    @objc private func startDictation() {
+        multimodal.startDictation()
+    }
+
+    @objc private func stopDictation() {
+        multimodal.stopDictation()
+    }
+
+    @objc private func ocrClipboardImage() {
+        multimodal.recognizeClipboardImage()
+    }
+
+    @objc private func ocrImageFile() {
+        multimodal.chooseImageFile()
+    }
+
+    @objc private func ocrScreenSelection() {
+        multimodal.captureScreenSelection()
     }
 
     @objc private func switchPersona() {
