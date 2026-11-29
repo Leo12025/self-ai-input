@@ -34,6 +34,34 @@ public enum AICommand: Equatable, Sendable {
         }
     }
 
+    /// 用于效率看板的稳定命令名，不包含任何提示词或输入正文。
+    public var caseName: String {
+        switch self {
+        case .translate: return "translate"
+        case .polish: return "polish"
+        case .reply: return "reply"
+        case .summarize: return "summarize"
+        case .code: return "code"
+        case .ask: return "ask"
+        case .continue: return "continue"
+        case .research: return "research"
+        }
+    }
+
+    /// 按命令复杂度估算的手动输入耗时（秒），只用于本地效率统计。
+    public var estimatedSavedSeconds: Double {
+        switch self {
+        case .translate: return 35
+        case .polish: return 25
+        case .reply: return 30
+        case .summarize: return 45
+        case .code: return 70
+        case .ask: return 35
+        case .continue: return 30
+        case .research: return 70
+        }
+    }
+
     /// 场景语气作为前缀写入提示词；默认（nil）时保持旧提示词不变。
     private static func withTone(_ prompt: String, tone: Tone?) -> String {
         guard let tone else { return prompt }
