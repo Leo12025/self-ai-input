@@ -37,6 +37,7 @@ public final class MenuBarController: NSObject {
         menu.addItem(menuItem(title: "OCR 剪贴板图片", action: #selector(ocrClipboardImage), tag: 15))
         menu.addItem(menuItem(title: "OCR 图片文件", action: #selector(ocrImageFile), tag: 16))
         menu.addItem(menuItem(title: "OCR 屏幕选区", action: #selector(ocrScreenSelection), tag: 17))
+        menu.addItem(menuItem(title: "效率看板", action: #selector(openEfficiencyDashboard), tag: 18))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(menuItem(title: "隐私模式", action: #selector(togglePrivacyMode), tag: 2))
         menu.addItem(menuItem(title: "切换人设", action: #selector(switchPersona), tag: 9))
@@ -193,6 +194,12 @@ public final class MenuBarController: NSObject {
             .deletingLastPathComponent()
             .appendingPathComponent("InputMethodSettings.app")
         NSWorkspace.shared.open(appURL)
+    }
+
+    @objc private func openEfficiencyDashboard() {
+        Task { @MainActor in
+            EfficiencyDashboardController.shared.show()
+        }
     }
 
     @objc private func toggleAI() {

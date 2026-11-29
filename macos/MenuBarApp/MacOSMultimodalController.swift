@@ -272,6 +272,7 @@ public final class MacOSMultimodalController {
         )
         Task { [weak self] in
             guard let self else { return }
+            await EfficiencyStatsStore.shared.recordRecognition(source: source)
             let configuration = await self.configManager.current()
             if configuration.multimodal.showAIpanelAfterRecognition {
                 await MainActor.run {

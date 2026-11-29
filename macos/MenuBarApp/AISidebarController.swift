@@ -10,8 +10,10 @@ public final class AISidebarController: NSWindowController {
     private let resultView = SidebarResultTextView()
     private let statusLabel = NSTextField(labelWithString: "")
     private let executor = MenuBarAIExecutor()
+    private let efficiencyStats = EfficiencyStatsStore.shared
     private var target = MenuTextAccess.capture()
     private var lastCommand: AICommand?
+    private var lastUsedFallback = false
     private var isBusy = false
 
     private init() {
@@ -192,7 +194,8 @@ public final class AISidebarController: NSWindowController {
         statusLabel.stringValue = "生成中…"
         let snapshot = target.snapshot
         let executor = self.executor
-        Task {
+        let stats = efficiencyStats
+        Task { [self] in
             let outcome = await executor.run(
                 command: command,
                 text: source.isEmpty ? (snapshot.value.isEmpty ? command.prompt : snapshot.value) : source,
@@ -205,6 +208,7 @@ public final class AISidebarController: NSWindowController {
                 self.isBusy = false
                 switch outcome {
                 case .success(let result, let usedFallback):
+                    self.lastUsedFallback = usedFallback
                     self.resultView.string = result.text
                     if let suggestion = result.suggestions.first, result.text.isEmpty {
                         self.resultView.string = suggestion
@@ -213,6 +217,7 @@ public final class AISidebarController: NSWindowController {
                         ? "网络不可用，已使用本地后备；Tab 编辑态 / Esc 取消"
                         : "完成；可插入、替换或复制"
                 case .blocked(let category):
+                    Task { await stats.recordBlocked() }
                     self.statusLabel.stringValue = "隐私拦截：\(MenuBarAIExecutor.title(category))，仅使用本地后备"
                 case .failed(let message):
                     self.statusLabel.stringValue = "生成失败：\(message)"
@@ -232,6 +237,10 @@ public final class AISidebarController: NSWindowController {
     private func applyResult(replaceSelection: Bool, successMessage: String) {
         let text = resultView.string
         let executor = self.executor
+        let stats = efficiencyStats
+        let commandName = lastCommand?.caseName ?? "aiPanel"
+        let estimatedSeconds = lastCommand?.estimatedSavedSeconds ?? 30
+        let usedFallback = lastUsedFallback
         Task {
             let clipboardProtection = (await executor.configuration()).privacy.clipboardProtection
             let inserted = MenuTextAccess.insert(
@@ -240,6 +249,15 @@ public final class AISidebarController: NSWindowController {
                 replaceSelection: replaceSelection,
                 allowClipboardFallback: !clipboardProtection
             )
+            if inserted {
+                await stats.recordCommit(characterCount: text.count, category: .ai)
+                await stats.recordAIUsage(
+                    command: commandName,
+                    estimatedSavedSeconds: estimatedSeconds,
+                    applied: true,
+                    usedFallback: usedFallback
+                )
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if inserted {

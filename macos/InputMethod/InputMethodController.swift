@@ -22,6 +22,7 @@ public final class InputMethodController: IMKInputController {
     private let aiPanel = CandidateAIPanelController()
     private var refreshToken = 0
     private var isRunningScript = false
+    private let efficiencyStats = EfficiencyStatsStore.shared
 
     public override init!(server: IMKServer!, delegate: Any!, client: Any!) {
         self.configManager = MacInputSupport.makeConfigManager(
@@ -184,10 +185,14 @@ public final class InputMethodController: IMKInputController {
         )
         let route = commandRouter.route(source, fieldType: detectedFieldType)
 
+        let stats = efficiencyStats
+        let statisticsSensitive = !decision.allowed || detectedFieldType != nil
+
         switch route {
         case .ai(let routedCommand):
             if !decision.allowed, let category = decision.blockedCategory {
                 showBlocked(category)
+                Task { await stats.recordBlocked() }
                 insertExpansion(source)
                 clearComposition()
                 return
@@ -202,6 +207,20 @@ public final class InputMethodController: IMKInputController {
                     precedingText: snapshot.precedingText,
                     appIdentifier: snapshot.appIdentifier
                 )
+                switch outcome {
+                case .success(let result, let usedFallback):
+                    await stats.recordCommit(characterCount: result.text.count, category: .ai)
+                    await stats.recordAIUsage(
+                        command: command.caseName,
+                        estimatedSavedSeconds: command.estimatedSavedSeconds,
+                        applied: true,
+                        usedFallback: usedFallback
+                    )
+                case .blocked:
+                    await stats.recordBlocked()
+                case .failed:
+                    break
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     switch outcome {
@@ -221,11 +240,20 @@ public final class InputMethodController: IMKInputController {
             }
 
         case .phrase(let expansion):
+            Task {
+                await stats.recordCommit(
+                    characterCount: expansion.text.count,
+                    category: .phrase,
+                    phraseKeyword: statisticsSensitive ? nil : expansion.matchedKeyword,
+                    isSensitive: statisticsSensitive
+                )
+            }
             insertExpansion(expansion.text)
             clearComposition()
 
         case .blocked(let category):
             showBlocked(category)
+            Task { await stats.recordBlocked() }
             // 敏感字段不做云端处理，直接上屏原文，避免把 AI 内容写入密码框。
             insertExpansion(source)
             clearComposition()
@@ -234,6 +262,13 @@ public final class InputMethodController: IMKInputController {
             let text = candidatePanel.selectedCandidate
                 ?? candidateStrings().first
                 ?? source
+            Task {
+                await stats.recordCommit(
+                    characterCount: text.count,
+                    category: .plain,
+                    isSensitive: statisticsSensitive
+                )
+            }
             recordSelection(text, pinyin: source)
             insertExpansion(text)
             clearComposition()
@@ -446,6 +481,16 @@ public final class InputMethodController: IMKInputController {
         MacHaptics.tap(enabled: configuration.gesture.hapticsEnabled)
     }
 
+    private func statisticsSensitive(for text: String) -> Bool {
+        let snapshot = currentContext()
+        return configuration.privacy.privacyModeEnabled
+            || aiCoordinator.detectFieldType(
+                text: text,
+                precedingText: snapshot.precedingText,
+                appIdentifier: snapshot.appIdentifier
+            ) != nil
+    }
+
     private func insertExpansion(_ text: String) {
         guard text.contains("{cursor}") else {
             client()?.insertText(text, replacementRange: NSMakeRange(NSNotFound, 0))
@@ -489,6 +534,11 @@ public final class InputMethodController: IMKInputController {
 
 extension InputMethodController: CandidatePanelDelegate {
     public func candidatePanel(_ panel: CandidatePanelController, didSelect candidate: String, at index: Int) {
+        let stats = efficiencyStats
+        let isSensitive = statisticsSensitive(for: candidate)
+        Task {
+            await stats.recordCommit(characterCount: candidate.count, category: .plain, isSensitive: isSensitive)
+        }
         recordSelection(candidate, pinyin: composition)
         MacHaptics.tap(enabled: configuration.gesture.hapticsEnabled)
         insertExpansion(candidate)
@@ -563,6 +613,16 @@ extension InputMethodController: CandidatePanelDelegate {
 extension InputMethodController: CandidateAIPanelDelegate {
     public func candidateAIPanel(_ panel: CandidateAIPanelController, apply text: String, replaceSelection: Bool) {
         guard !text.isEmpty else { return }
+        let stats = efficiencyStats
+        Task {
+            await stats.recordCommit(characterCount: text.count, category: .ai)
+            await stats.recordAIUsage(
+                command: "candidatePanel",
+                estimatedSavedSeconds: 20,
+                applied: true,
+                usedFallback: false
+            )
+        }
         if replaceSelection {
             let snapshot = currentContext()
             if let range = client()?.selectedRange(), range.length > 0 {
