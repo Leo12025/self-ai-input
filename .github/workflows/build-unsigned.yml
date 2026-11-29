@@ -1,0 +1,101 @@
+name: Build unsigned dual-platform packages
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # 如需锁定工具链，可改为已验证的标签，例如 macos-15。
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Build macOS targets without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          COMMON_SETTINGS=(
+            "CODE_SIGNING_ALLOWED=NO"
+            "CODE_SIGNING_REQUIRED=NO"
+            "CODE_SIGN_STYLE=Manual"
+            "CODE_SIGN_IDENTITY="
+            "VALIDATE_PRODUCT=NO"
+          )
+
+          for scheme in InputMethod InputMethodSettings MenuBarApp; do
+            echo "=== Building $scheme ==="
+            xcodebuild \
+              -project InputMethodProduct.xcodeproj \
+              -scheme "$scheme" \
+              -configuration Release \
+              -destination 'generic/platform=macOS' \
+              "${COMMON_SETTINGS[@]}" \
+              build
+          done
+
+      - name: Build iOS simulator package without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          xcodebuild \
+            -project InputMethodProduct.xcodeproj \
+            -scheme InputMethodContainer \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY= \
+            VALIDATE_PRODUCT=NO \
+            build
+
+      - name: Package artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p artifacts
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Release/InputMethod.bundle \
+            artifacts/Lingxi-InputMethod-macOS.bundle.zip
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Release/InputMethodSettings.app \
+            artifacts/Lingxi-InputMethodSettings-macOS.app.zip
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Release/MenuBarApp.app \
+            artifacts/Lingxi-MenuBarApp-macOS.app.zip
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Release-iphonesimulator/InputMethodContainer.app \
+            artifacts/Lingxi-InputMethodContainer-iOS-Simulator.app.zip
+
+          ls -lh artifacts
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-dual-platform-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 14
