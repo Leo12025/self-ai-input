@@ -211,6 +211,12 @@ public final class InputMethodController: IMKInputController {
             fieldType: detectedFieldType,
             appIdentifier: snapshot.appIdentifier
         )
+        let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if AICommandParser.parse(source) != nil,
+           !trimmedSource.hasPrefix("="), !trimmedSource.hasSuffix("="),
+           !sceneEngine.isAICommandAllowed(source, appIdentifier: snapshot.appIdentifier) {
+            candidatePanel.setStatus("当前场景不允许该 AI 命令")
+        }
 
         let stats = efficiencyStats
         let statisticsSensitive = !decision.allowed || detectedFieldType != nil
@@ -342,6 +348,18 @@ public final class InputMethodController: IMKInputController {
         return snapshot
     }
 
+    private func allowedAICommandsForCurrentScene() -> [String] {
+        sceneEngine.allowedAICommands(for: currentContext().appIdentifier)
+    }
+
+    /// 与 PhraseEngine 一致：当前场景组没有启用短语时回退“默认”组。
+    private func scenePhrases(for appIdentifier: String?) -> [Phrase] {
+        let enabled = configuration.phrases.filter(\.isEnabled)
+        let group = sceneEngine.phraseGroup(for: appIdentifier)
+        let candidates = enabled.filter { $0.group == group }
+        return candidates.isEmpty ? enabled.filter { $0.group == "默认" } : candidates
+    }
+
     private func handleDelimiter(_ delimiter: String) -> Bool {
         let phraseEngine = PhraseEngine(configuration: configuration)
         var buffer = CompositionBuffer(text: composition, phraseEngine: phraseEngine)
@@ -414,8 +432,8 @@ public final class InputMethodController: IMKInputController {
 
     private func candidateStrings() -> [String] {
         guard !composition.isEmpty else { return [] }
-        let phraseItems = configuration.phrases
-            .filter { $0.isEnabled && $0.keyword.hasPrefix(composition) }
+        let phraseItems = scenePhrases(for: currentContext().appIdentifier)
+            .filter { $0.keyword.hasPrefix(composition) }
             .map { $0.expansion }
         let items = phraseItems + pinyinEngine.candidates(for: composition)
         var seen = Set<String>()
@@ -434,8 +452,8 @@ public final class InputMethodController: IMKInputController {
         if configuration.userDictionary.personalFrequencyEnabled {
             frequency = await MacInputSupport.userDictionary.frequencyMap(for: composition)
         }
-        var items = configuration.phrases
-            .filter { $0.isEnabled && $0.keyword.hasPrefix(composition) }
+        var items = scenePhrases(for: snapshot.appIdentifier)
+            .filter { $0.keyword.hasPrefix(composition) }
             .map { $0.expansion }
         items += pinyinEngine.candidates(
             for: composition,
@@ -621,16 +639,35 @@ extension InputMethodController: CandidatePanelDelegate {
             MacClipboard.copy(candidate)
             panel.setStatus("已复制：\(candidate)")
         case .regenerate:
-            aiPanel.show(query: "=请重新生成这条内容的不同版本：\(candidate)", source: candidate)
+            aiPanel.show(
+                query: "=请重新生成这条内容的不同版本：\(candidate)",
+                source: candidate,
+                allowedAICommands: allowedAICommandsForCurrentScene()
+            )
         case .polish, .translate, .reply:
             let command: AICommand
+            let allowedTokens: [String]
             switch action {
-            case .polish: command = .polish(candidate)
-            case .translate: command = .translate(candidate)
-            case .reply: command = .reply(candidate, tone: .concise)
+            case .polish:
+                command = .polish(candidate)
+                allowedTokens = ["/润色"]
+            case .translate:
+                command = .translate(candidate)
+                allowedTokens = ["/翻译"]
+            case .reply:
+                command = .reply(candidate, tone: .concise)
+                allowedTokens = ["/回复", "/高情商"]
             default: return
             }
             let snapshot = currentContext()
+            guard allowedTokens.contains(where: {
+                sceneEngine.isAICommandAllowed($0, appIdentifier: snapshot.appIdentifier)
+            }) else {
+                let message = "当前场景不允许命令：\(allowedTokens.first ?? "")"
+                panel.setStatus(message)
+                if aiPanel.isVisible { aiPanel.presentStatus(message) }
+                return
+            }
             let coordinator = aiCoordinator
             panel.setStatus("AI 处理中…")
             Task { [weak self] in
@@ -649,7 +686,10 @@ extension InputMethodController: CandidatePanelDelegate {
                             result: result,
                             status: usedFallback ? "本地后备结果（离线）" : nil
                         )
-                        self?.aiPanel.show(source: candidate)
+                        self?.aiPanel.show(
+                            source: candidate,
+                            allowedAICommands: self?.sceneEngine.allowedAICommands(for: snapshot.appIdentifier) ?? []
+                        )
                     case .blocked(let category):
                         panel.setStatus("隐私拦截：\(MacAICoordinator.categoryTitle(category))")
                     case .failed(let message):
@@ -666,7 +706,11 @@ extension InputMethodController: CandidatePanelDelegate {
 
     public func candidatePanelDidRequestAIPanel(_ panel: CandidatePanelController) {
         let source = panel.selectedCandidate ?? composition
-        aiPanel.show(query: nil, source: source)
+        aiPanel.show(
+            query: nil,
+            source: source,
+            allowedAICommands: allowedAICommandsForCurrentScene()
+        )
     }
 
     public func candidatePanelDidCancel(_ panel: CandidatePanelController) {

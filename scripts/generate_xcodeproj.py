@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import hashlib
+import os
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT_DIR = ROOT / "InputMethodProduct.xcodeproj"
@@ -11,6 +12,8 @@ PROJECT_DIR = ROOT / "InputMethodProduct.xcodeproj"
 # App Group 标识在 entitlements 与 AppGroup.swift 中维护。
 TEAM_ID = "W9MA4VFH3F"
 BUNDLE_ID_PREFIX = "com.leo12025.inputmethod"
+# 默认稳定值避免随 runner 的 Xcode 版本漂移；需要时可用 XCODE_TOOLS_VERSION 覆盖。
+XCODE_TOOLS_VERSION = os.environ.get("XCODE_TOOLS_VERSION", "27.2")
 
 
 def oid(label: str) -> str:
@@ -288,6 +291,7 @@ for spec in target_specs:
         "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator" if spec["platform"] == "ios" else "macosx",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_STRICT_CONCURRENCY": "minimal",
+        # Xcode 语言模式有意保持 Swift 5，与 Package.swift 的 swift-tools 版本无关。
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2" if spec["platform"] == "ios" else None,
     }
@@ -345,7 +349,7 @@ for spec in target_specs:
     product_ref_by_label[label] = product_ref
     target_name_by_label[label] = spec["name"]
     target_attributes[target_id] = {
-        "CreatedOnToolsVersion": "27.2",
+        "CreatedOnToolsVersion": XCODE_TOOLS_VERSION,
         "ProvisioningStyle": "Automatic",
     }
 
@@ -416,7 +420,7 @@ project_id = add_object(
     targets=target_ids,
 )
 
-# iOS 容器 App 依赖并嵌入两个扩展。PBXContainerItemProxy 需要 project_id，
+# iOS 容器 App 依赖并嵌入三个扩展。PBXContainerItemProxy 需要 project_id，
 # 因此这些对象在 PBXProject 创建之后再补。
 CONTAINER_LABEL = "ios_container"
 EXTENSION_LABELS = ("ios_keyboard", "ios_share", "ios_widget")

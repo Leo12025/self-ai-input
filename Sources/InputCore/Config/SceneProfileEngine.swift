@@ -43,10 +43,15 @@ public struct SceneProfileEngine: Sendable {
     /// 判断某条命令是否被当前场景允许。命令可以是 `/写` 或 `写`。
     /// 允许列表为空时不限制；`/查` 可匹配 `/查资料` 这类带参数的命令。
     public func isAICommandAllowed(_ command: String, appIdentifier: String?) -> Bool {
-        let allowed = allowedAICommands(for: appIdentifier)
-        guard !allowed.isEmpty, let normalized = Self.normalizeCommand(command) else { return true }
-        return allowed.contains { candidate in
-            normalized == candidate || normalized.hasPrefix(candidate + " ")
+        Self.isAICommandAllowed(command, allowedCommands: allowedAICommands(for: appIdentifier))
+    }
+
+    /// 显式允许列表版本，供没有场景上下文、但已拿到允许列表的调用方做兜底校验。
+    public static func isAICommandAllowed(_ command: String, allowedCommands: [String]) -> Bool {
+        guard !allowedCommands.isEmpty, let normalized = normalizeCommand(command) else { return true }
+        return allowedCommands.contains { candidate in
+            guard let allowed = normalizeCommand(candidate) else { return false }
+            return normalized == allowed || normalized.hasPrefix(allowed + " ")
         }
     }
 

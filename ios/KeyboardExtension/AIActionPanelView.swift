@@ -25,6 +25,35 @@ public enum KeyboardPanelAction: String, CaseIterable, Sendable {
     case toneEmpathetic
     case toneDetailed
 
+    /// 该动作对应的场景 AI 命令；非快捷 AI 动作返回空数组，过滤时始终保留。
+    public var sceneAICommands: [String] {
+        switch self {
+        case .polish: return ["/润色"]
+        case .translate: return ["/翻译"]
+        case .reply: return ["/回复", "/高情商"]
+        default: return []
+        }
+    }
+
+    /// 会按当前场景允许列表过滤的 AI 快捷动作。
+    public static let aiShortcutActions: [KeyboardPanelAction] = [.polish, .translate, .reply]
+
+    /// 按场景允许的 AI 命令过滤快捷动作；允许列表为空时不过滤，非 AI 动作始终保留。
+    public static func filteredForScene(
+        _ actions: [KeyboardPanelAction],
+        allowedAICommands: [String]
+    ) -> [KeyboardPanelAction] {
+        guard !allowedAICommands.isEmpty else { return actions }
+        let allowed = Set(allowedAICommands.map { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        })
+        return actions.filter { action in
+            let commands = action.sceneAICommands
+            return commands.isEmpty || commands.contains { allowed.contains($0) }
+        }
+    }
+
     public var title: String {
         switch self {
         case .polish: return "润色"

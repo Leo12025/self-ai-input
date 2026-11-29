@@ -5,6 +5,30 @@ extension Notification.Name {
     static let macPrivacyStatusCleared = Notification.Name("com.leo12025.inputmethod.privacy.cleared")
 }
 
+/// 轻量占位实现：文本为空时直接在文本视图内绘制提示，输入后自动消失。
+private final class PlaceholderTextView: NSTextView {
+    var placeholder: String = "" {
+        didSet { needsDisplay = true }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? NSFont.systemFont(ofSize: 12),
+            .foregroundColor: NSColor.secondaryLabelColor
+        ]
+        let inset = textContainerInset
+        NSAttributedString(string: placeholder, attributes: attributes)
+            .draw(at: NSPoint(x: inset.width, y: inset.height))
+    }
+}
+
 final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     // 基础 AI / 隐私（保留原有 UI）
     private let endpointField = NSTextField(string: "")
@@ -28,12 +52,12 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
     private let phraseRegexCheckbox = NSButton(checkboxWithTitle: "正则匹配", target: nil, action: nil)
     private let phrasesTable = NSTableView()
     private let importFormatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let importTextView = NSTextView(frame: .zero)
+    private let importTextView = PlaceholderTextView(frame: .zero)
 
     // 脚本
     private let scriptNameField = NSTextField(string: "")
     private let scriptTriggerField = NSTextField(string: "")
-    private let scriptStepsTextView = NSTextView(frame: .zero)
+    private let scriptStepsTextView = PlaceholderTextView(frame: .zero)
     private let scriptsTable = NSTableView()
 
     // 词典与手势
@@ -407,11 +431,13 @@ final class SettingsPanelView: NSView, NSTableViewDataSource, NSTableViewDelegat
         return button
     }
 
-    private func configureTextView(_ textView: NSTextView, placeholder: String) {
+    private func configureTextView(_ textView: PlaceholderTextView, placeholder: String) {
         textView.font = .systemFont(ofSize: 12)
         textView.isRichText = false
+        textView.textContainerInset = NSSize(width: 4, height: 4)
+        textView.placeholder = placeholder
         textView.string = ""
-        _ = placeholder
+        textView.needsDisplay = true
     }
 
     private func tableContainer(_ table: NSTableView, height: CGFloat) -> NSView {
@@ -727,6 +753,7 @@ extension SettingsPanelView {
             scriptNameField.stringValue = script.name
             scriptTriggerField.stringValue = script.trigger
             scriptStepsTextView.string = Self.decodeSteps(script.steps)
+            scriptStepsTextView.needsDisplay = true
         }
         if table === providersTable, providerRows.indices.contains(row) {
             let provider = providerRows[row]
@@ -820,8 +847,10 @@ extension SettingsPanelView {
             guard response == .OK, let url = panel.url else { return }
             let text = try? String(contentsOf: url, encoding: .utf8)
             DispatchQueue.main.async { [weak self] in
-                self?.importTextView.string = text ?? ""
-                self?.status("已读取 \(url.lastPathComponent)，请选择格式并导入")
+                guard let self else { return }
+                self.importTextView.string = text ?? ""
+                self.importTextView.needsDisplay = true
+                self.status("已读取 \(url.lastPathComponent)，请选择格式并导入")
             }
         }
     }

@@ -53,6 +53,7 @@ public final class KeyboardViewController: UIInputViewController,
     private let trackpadView = UIView()
     private let trackpadLabel = UILabel()
     private let floatingAIToolbar = UIView()
+    private var toolbarActions: [KeyboardPanelAction] = [.polish, .translate, .reply, .regenerate]
     private var toolbarButtons: [UIButton] = []
     private var selectionHandles: [UIView] = []
     private var keyPopupLabel: UILabel?
@@ -199,6 +200,7 @@ public final class KeyboardViewController: UIInputViewController,
         aiButton.isEnabled = aiControlsEnabled
         aiButton.alpha = aiControlsEnabled ? 1 : 0.4
         aiButton.setTitle(aiControlsEnabled ? "AI" : "本地", for: .normal)
+        updateToolbarActions()
         if !hasFullAccessCached { showStatus(localModeMessage) }
     }
 
@@ -451,7 +453,7 @@ public final class KeyboardViewController: UIInputViewController,
         toolbarStack.translatesAutoresizingMaskIntoConstraints = false
         floatingAIToolbar.addSubview(toolbarStack)
 
-        for (index, action) in [KeyboardPanelAction.polish, .translate, .reply, .regenerate].enumerated() {
+        for (index, action) in toolbarActions.enumerated() {
             let button = UIButton(type: .system)
             button.setTitle(action.title, for: .normal)
             button.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
@@ -1067,14 +1069,33 @@ public final class KeyboardViewController: UIInputViewController,
 
     // MARK: - AI entries
 
+    /// iOS 键盘扩展无法直接读取宿主 App 的 bundle identifier；nil 时场景引擎按默认场景返回空允许列表（不限制）。
+    private var currentAppIdentifier: String? { nil }
+
+    private var allowedAICommands: [String] {
+        sceneEngine.allowedAICommands(for: currentAppIdentifier)
+    }
+
+    private func filteredPanelActions(_ actions: [KeyboardPanelAction]) -> [KeyboardPanelAction] {
+        KeyboardPanelAction.filteredForScene(actions, allowedAICommands: allowedAICommands)
+    }
+
+    /// 悬浮工具栏与面板共用同一份场景过滤规则，非 AI 动作（如重新生成）始终保留。
+    private func updateToolbarActions() {
+        let visible = filteredPanelActions(toolbarActions)
+        for (index, button) in toolbarButtons.enumerated() {
+            guard toolbarActions.indices.contains(index) else { continue }
+            button.isHidden = !visible.contains(toolbarActions[index])
+        }
+    }
+
     @objc private func aiButtonTapped() {
         openAIPanelFromSelection()
     }
 
     @objc private func toolbarTapped(_ button: UIButton) {
-        let actions: [KeyboardPanelAction] = [.polish, .translate, .reply, .regenerate]
-        guard actions.indices.contains(button.tag) else { return }
-        handleAISourceAction(actions[button.tag], text: selectedSourceText(), usesSelection: isSelection)
+        guard toolbarActions.indices.contains(button.tag) else { return }
+        handleAISourceAction(toolbarActions[button.tag], text: selectedSourceText(), usesSelection: isSelection)
         actionPanel.dismiss()
     }
 
@@ -1095,9 +1116,17 @@ public final class KeyboardViewController: UIInputViewController,
 
     /// AI 只作为显式入口：不进入候选数组，也不占用默认候选槽位。
     private func showAIActions(for source: String, usesSelection: Bool) {
+        let allowed = allowedAICommands
+        let actions = KeyboardPanelAction.filteredForScene(
+            [.polish, .translate, .reply, .copy, .regenerate],
+            allowedAICommands: allowed
+        )
+        let hasShortcut = actions.contains { KeyboardPanelAction.aiShortcutActions.contains($0) }
+        let sceneHint = !allowed.isEmpty && !hasShortcut ? "当前场景未配置快捷 AI 命令" : nil
+        let baseTitle = aiControlsEnabled ? "AI · 选择操作" : localModeMessage
         presentPanel(
-            actions: [.polish, .translate, .reply, .copy, .regenerate],
-            title: aiControlsEnabled ? "AI · 选择操作" : localModeMessage,
+            actions: actions,
+            title: [baseTitle, sceneHint].compactMap { $0 }.joined(separator: " · "),
             result: nil,
             enabled: aiControlsEnabled,
             purpose: .aiSource(source, usesSelection)

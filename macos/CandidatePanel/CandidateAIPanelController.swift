@@ -18,6 +18,7 @@ public final class CandidateAIPanelController: NSWindowController {
     private let resultView = AIResultTextView()
     private let statusLabel = NSTextField(labelWithString: "")
     private var sourceText = ""
+    private var allowedAICommands: [String] = []
     private var lastCommand: AICommand?
     private var lastContext = AIContext()
     private var isBusy = false
@@ -43,7 +44,14 @@ public final class CandidateAIPanelController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func show(query: String? = nil, source: String) {
+    /// 展示前同步当前场景允许的 AI 命令；空数组表示不限制。
+    func configure(allowedAICommands: [String]) {
+        self.allowedAICommands = allowedAICommands
+        updatePlaceholder()
+    }
+
+    func show(query: String? = nil, source: String, allowedAICommands: [String]? = nil) {
+        if let allowedAICommands { configure(allowedAICommands: allowedAICommands) }
         sourceText = source
         queryField.stringValue = query ?? ""
         sourceLabel.stringValue = "上下文：\(source.isEmpty ? "（无）" : String(source.prefix(80)))"
@@ -82,7 +90,7 @@ public final class CandidateAIPanelController: NSWindowController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
 
-        queryField.placeholderString = "例如：/润色、/翻译、= 自定义问题"
+        updatePlaceholder()
         queryField.font = .systemFont(ofSize: 13)
         sourceLabel.font = .systemFont(ofSize: 11)
         sourceLabel.textColor = .secondaryLabelColor
@@ -153,14 +161,41 @@ public final class CandidateAIPanelController: NSWindowController {
         return CGPoint(x: frame.midX - 240, y: frame.midY - 190)
     }
 
+    private func updatePlaceholder() {
+        if allowedAICommands.isEmpty {
+            queryField.placeholderString = "不限制命令，例如：/润色、/翻译、= 自定义问题"
+        } else {
+            queryField.placeholderString = "可用命令：\(allowedAICommands.joined(separator: "、"))；= 自定义问题"
+        }
+    }
+
     private func command(for query: String) -> AICommand? {
         if let parsed = AICommandParser.parse(query) { return parsed }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : .ask(trimmed)
     }
 
+    /// `=` 前后提问属于自由文本路径，不受场景命令白名单限制。
+    private static func isFreeTextQuery(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("=") || trimmed.hasSuffix("=")
+    }
+
+    private static func displayedCommand(_ query: String) -> String {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return trimmed }
+        let token = trimmed.dropFirst().split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+        return token.isEmpty ? trimmed : "/" + token
+    }
+
     @objc private func runQuery() {
-        guard !isBusy, let command = command(for: queryField.stringValue) else { return }
+        let rawQuery = queryField.stringValue
+        guard !isBusy, let command = command(for: rawQuery) else { return }
+        if !Self.isFreeTextQuery(rawQuery),
+           !SceneProfileEngine.isAICommandAllowed(rawQuery, allowedCommands: allowedAICommands) {
+            statusLabel.stringValue = "当前场景不允许命令：\(Self.displayedCommand(rawQuery))"
+            return
+        }
         isBusy = true
         statusLabel.stringValue = "生成中…"
         lastCommand = command
