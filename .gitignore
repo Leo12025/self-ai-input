@@ -3,5 +3,7 @@ build/
 .swiftpm/xcode/package.xcworkspace/xcuserdata/
 *.xcuserstate
 xcuserdata/
+# Xcode 本地构建生成的 scheme，CI 使用从 target 派生的 scheme
+InputMethodProduct.xcodeproj/xcshareddata/
 DerivedData/
 .DS_Store
