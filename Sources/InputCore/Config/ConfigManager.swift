@@ -150,6 +150,25 @@ public actor ConfigManager {
     }
 
     @discardableResult
+    public func updateMultimodal(
+        enabled: Bool? = nil,
+        localeIdentifier: String?? = nil,
+        preferOnDeviceRecognition: Bool? = nil,
+        showAIpanelAfterRecognition: Bool? = nil
+    ) async throws -> InputConfiguration {
+        var configuration = try await load()
+        if let enabled { configuration.multimodal.enabled = enabled }
+        if let localeIdentifier { configuration.multimodal.localeIdentifier = localeIdentifier }
+        if let preferOnDeviceRecognition {
+            configuration.multimodal.preferOnDeviceRecognition = preferOnDeviceRecognition
+        }
+        if let showAIpanelAfterRecognition {
+            configuration.multimodal.showAIpanelAfterRecognition = showAIpanelAfterRecognition
+        }
+        return try await save(configuration)
+    }
+
+    @discardableResult
     public func clearSessionContext() async throws -> InputConfiguration {
         await sessionContextStore?.clear()
         return try await load(forceRefresh: true)

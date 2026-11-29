@@ -244,6 +244,7 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
     public var scripts: [InputScript]
     public var cloudDictionary: CloudDictionaryConfiguration
     public var userDictionary: UserDictionaryConfiguration
+    public var multimodal: MultimodalConfiguration
 
     public init(
         schemaVersion: Int = 1,
@@ -257,7 +258,8 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
         customVariables: [String: String] = [:],
         scripts: [InputScript] = [],
         cloudDictionary: CloudDictionaryConfiguration = .default,
-        userDictionary: UserDictionaryConfiguration = .default
+        userDictionary: UserDictionaryConfiguration = .default,
+        multimodal: MultimodalConfiguration = .default
     ) {
         self.schemaVersion = schemaVersion
         self.phrases = phrases
@@ -271,11 +273,12 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
         self.scripts = scripts
         self.cloudDictionary = cloudDictionary
         self.userDictionary = userDictionary
+        self.multimodal = multimodal
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, phrases, hotkeys, gesture, ai, privacy, sceneProfiles
-        case phrasePrefix, customVariables, scripts, cloudDictionary, userDictionary
+        case phrasePrefix, customVariables, scripts, cloudDictionary, userDictionary, multimodal
     }
 
     public init(from decoder: Decoder) throws {
@@ -293,6 +296,7 @@ public struct InputConfiguration: Codable, Sendable, Equatable {
         scripts = try container.decodeIfPresent([InputScript].self, forKey: .scripts) ?? []
         cloudDictionary = try container.decodeIfPresent(CloudDictionaryConfiguration.self, forKey: .cloudDictionary) ?? .default
         userDictionary = try container.decodeIfPresent(UserDictionaryConfiguration.self, forKey: .userDictionary) ?? .default
+        multimodal = try container.decodeIfPresent(MultimodalConfiguration.self, forKey: .multimodal) ?? .default
     }
 
     public static let `default` = InputConfiguration()
