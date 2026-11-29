@@ -70,7 +70,7 @@ jobs:
             VALIDATE_PRODUCT=NO \
             build
 
-      - name: Package artifacts
+      - name: Package zip artifacts
         shell: bash
         run: |
           set -euo pipefail
@@ -91,6 +91,59 @@ jobs:
             artifacts/Lingxi-InputMethodContainer-iOS-Simulator.app.zip
 
           ls -lh artifacts
+
+      - name: Package unsigned DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p artifacts dmg/Lingxi
+          cp -R build/Release/InputMethod.bundle dmg/Lingxi/
+          cp -R build/Release/InputMethodSettings.app dmg/Lingxi/
+          cp -R build/Release/MenuBarApp.app dmg/Lingxi/
+
+          cat > "dmg/Lingxi/安装输入法.command" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          HERE="$(cd "$(dirname "$0")" && pwd)"
+          APPS_DEST="$HOME/Applications"
+          IME_DEST="$HOME/Library/Input Methods/InputMethod.bundle"
+
+          xattr -cr "$HERE" || true
+
+          mkdir -p "$APPS_DEST" "$(dirname "$IME_DEST")"
+          rm -rf "$IME_DEST" \
+            "$APPS_DEST/InputMethodSettings.app" \
+            "$APPS_DEST/MenuBarApp.app"
+          cp -R "$HERE/InputMethod.bundle" "$IME_DEST"
+          cp -R "$HERE/InputMethodSettings.app" "$APPS_DEST/"
+          cp -R "$HERE/MenuBarApp.app" "$APPS_DEST/"
+
+          open "$APPS_DEST/InputMethodSettings.app"
+          open "$APPS_DEST/MenuBarApp.app"
+
+          echo "已安装输入法到 $IME_DEST"
+          echo "请在 系统设置 → 键盘 → 输入法 中添加「InputMethod」输入源。"
+          SCRIPT
+          chmod +x "dmg/Lingxi/安装输入法.command"
+
+          cat > dmg/Lingxi/README.txt <<'README'
+          灵犀输入法（无签名 ad-hoc 构建）
+          1. 如果 macOS 提示来自未知开发者，先右键打开 DMG 或在终端执行 xattr -cr /Volumes/Lingxi。
+          2. 双击「安装输入法.command」。
+          3. 到 系统设置 → 键盘 → 输入法 中添加「InputMethod」输入源。
+          4. 设置 App 和菜单栏 App 会复制到 ~/Applications 并自动启动。
+          README
+
+          hdiutil create \
+            -volname Lingxi \
+            -srcfolder dmg/Lingxi \
+            -ov \
+            -format UDZO \
+            artifacts/Lingxi-unsigned.dmg
+
+          ls -lh artifacts/Lingxi-unsigned.dmg
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
