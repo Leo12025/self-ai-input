@@ -133,29 +133,6 @@ target_specs = [
         "sources": core_sources + glob_sources("ios/KeyboardExtension/*.swift"),
         "extra": {"PRODUCT_NAME": "KeyboardExtension", "SKIP_INSTALL": "YES"},
     },
-    {
-        "name": "ShareExtension",
-        "label": "ios_share",
-        "product": "ShareExtension.appex",
-        "type": "com.apple.product-type.app-extension",
-        "platform": "ios",
-        "bundle_id": f"{BUNDLE_ID_PREFIX}.container.share",
-        "infoplist": "ios/ShareExtension/Info.plist",
-        "entitlements": "ios/ShareExtension/ShareExtension.entitlements",
-        "sources": core_sources + glob_sources("ios/ShareExtension/*.swift"),
-        "extra": {"PRODUCT_NAME": "ShareExtension", "SKIP_INSTALL": "YES"},
-    },
-    {
-        "name": "WidgetExtension",
-        "label": "ios_widget",
-        "product": "WidgetExtension.appex",
-        "type": "com.apple.product-type.app-extension",
-        "platform": "ios",
-        "bundle_id": f"{BUNDLE_ID_PREFIX}.container.widget",
-        "infoplist": "ios/Widgets/Info.plist",
-        "sources": core_sources + glob_sources("ios/Widgets/*.swift"),
-        "extra": {"PRODUCT_NAME": "WidgetExtension", "SKIP_INSTALL": "YES"},
-    },
 ]
 
 all_files = set()
@@ -308,6 +285,8 @@ for spec in target_specs:
             "ENABLE_TESTABILITY": "YES",
             "GCC_OPTIMIZATION_LEVEL": "0",
             "ONLY_ACTIVE_ARCH": "YES",
+            "COPY_PHASE_STRIP": "NO",
+            "STRIP_INSTALLED_PRODUCT": "NO",
             "SWIFT_OPTIMIZATION_LEVEL": "-Onone",
         }
     )
@@ -420,10 +399,10 @@ project_id = add_object(
     targets=target_ids,
 )
 
-# iOS 容器 App 依赖并嵌入三个扩展。PBXContainerItemProxy 需要 project_id，
-# 因此这些对象在 PBXProject 创建之后再补。
+# iOS 容器 App 目前只依赖并嵌入键盘扩展；分享和小组件暂不进入构建。
+# PBXContainerItemProxy 需要 project_id，因此这些对象在 PBXProject 创建之后再补。
 CONTAINER_LABEL = "ios_container"
-EXTENSION_LABELS = ("ios_keyboard", "ios_share", "ios_widget")
+EXTENSION_LABELS = ("ios_keyboard",)
 container_target_id = target_by_label[CONTAINER_LABEL]
 
 embed_build_files = []

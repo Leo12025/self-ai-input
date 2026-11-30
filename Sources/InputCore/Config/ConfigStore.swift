@@ -121,6 +121,7 @@ public actor FileConfigStore: ConfigStore {
         apply(\.cloudDictionary)
         apply(\.userDictionary)
         apply(\.multimodal)
+        apply(\.inputScheme)
         return result
     }
 }

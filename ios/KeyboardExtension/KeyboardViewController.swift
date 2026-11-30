@@ -691,7 +691,7 @@ public final class KeyboardViewController: UIInputViewController,
             }
 
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.composition.text == text else { return }
+                guard let self, self.composition.text == text, !merged.isEmpty else { return }
                 self.allCandidates = merged
                 self.currentCandidates = Array(merged.prefix(8))
                 self.renderCandidates()
@@ -789,12 +789,12 @@ public final class KeyboardViewController: UIInputViewController,
     // MARK: - Key gestures
 
     /// 将按键视图内的触点换算为 HotzoneLayout 使用的归一化坐标。
-    /// 顶部 38pt 为候选栏，故将按键区映射到 0.02...0.76 的热区带。
+    /// 候选栏热区占据 y < 0.08，按键区从 0.085 开始映射到 0.76，避免字母上半排被判为候选栏。
     private func zone(at pointInKeys: CGPoint) -> HotZone? {
         guard keysContainer.bounds.width > 0, keysContainer.bounds.height > 0 else { return nil }
         let x = min(1, max(0, pointInKeys.x / keysContainer.bounds.width))
         let fraction = min(1, max(0, pointInKeys.y / keysContainer.bounds.height))
-        return hotzoneEngine.zone(at: Point(x: x, y: 0.02 + fraction * 0.74))
+        return hotzoneEngine.zone(at: Point(x: x, y: 0.085 + fraction * 0.675))
     }
 
     @objc private func keyTouch(_ recognizer: UILongPressGestureRecognizer) {
@@ -876,7 +876,8 @@ public final class KeyboardViewController: UIInputViewController,
             pendingTapZone = nil
             return
         }
-        let resolved = pendingTapZone ?? zone(at: button.center) ?? .letter(key)
+        let centerInKeys = button.superview.map { keysContainer.convert(button.center, from: $0) } ?? button.center
+        let resolved = pendingTapZone ?? zone(at: centerInKeys) ?? .letter(key)
         pendingTapZone = nil
         handleTap(key: key, zone: resolved)
     }
@@ -1234,7 +1235,7 @@ public final class KeyboardViewController: UIInputViewController,
         let commandName = request.command.caseName
         let estimatedSeconds = request.command.estimatedSavedSeconds
         let insertedCharacters = result.text.count
-        let recordAppliedAI = {
+        let recordAppliedAI: () -> Void = {
             Task {
                 await EfficiencyStatsStore.shared.recordCommit(characterCount: insertedCharacters, category: .ai)
                 await EfficiencyStatsStore.shared.recordAIUsage(

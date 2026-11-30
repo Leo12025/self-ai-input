@@ -7,10 +7,10 @@
 - `Sources/InputCore`：纯 Swift 共享内核（拼音与个人词库、上下文重排、云词库客户端、短语/正则/变量/脚本与四格式导入、输入缓冲、手势状态机、几何热区与热键解析、AI 命令/多模型/会话上下文/脱敏/本地回退、命令路由、场景配置、隐私检测、本地效率统计、配置管理与持久化、Keychain 抽象），不依赖 AppKit/UIKit。
 - `Tests/InputCoreTests`：内核单元测试（96 项）。
 - `macos/`：macOS 输入法（InputMethodKit 事件链、组合文本、自绘候选面板、上屏）、菜单栏宿主 App（权限引导与降级、设置、AI 侧栏、选区工具条、语音听写与 OCR、效率看板、隐私模式、CGEventTap 全局热键与多屏边缘热区）、可保存配置的设置界面。
-- `ios/`：iOS 容器 App（App Group 配置持久化、引导、URL 入口、短语/脚本/AI/手势设置、语音听写与 OCR、效率看板）、键盘扩展（候选条与完整候选浮层、AI 二级菜单、个人词库、快捷输入、长按变体、QuickPath、空格触控板、iPad 布局、选区 AI）、分享扩展（接收文本 → AI → 展示结果）、WidgetKit 小组件。
+- `ios/`：iOS 容器 App（App Group 配置持久化、引导、URL 入口、短语/脚本/AI/手势设置、语音听写与 OCR、效率看板）、键盘扩展（候选条与完整候选浮层、AI 二级菜单、个人词库、快捷输入、长按变体、QuickPath、空格触控板、iPad 布局、选区 AI）。分享扩展（接收文本 → AI → 展示结果）与 WidgetKit 小组件的源码仍保留在 `ios/ShareExtension/`、`ios/Widgets/`，但当前暂不进入构建；其中 `WidgetShortcut.swift` 仍编入容器 App，仅为深链路由提供标识。
 - `shared/`：双端共享资源与配置说明。
 
-`InputMethodProduct.xcodeproj` 由 `scripts/generate_xcodeproj.py` 生成，包含 7 个 target：`InputMethod`（macOS 输入法 bundle）、`InputMethodSettings`、`MenuBarApp`（LSUIElement 菜单栏宿主）、`InputMethodContainer`、`KeyboardExtension`、`ShareExtension`、`WidgetExtension`。容器 App 的 `Embed App Extensions` 阶段会嵌入键盘、分享、小组件三个 `.appex`。各 target 直接编译 `InputCore` 源码，不依赖 SwiftPM 解析。
+`InputMethodProduct.xcodeproj` 由 `scripts/generate_xcodeproj.py` 生成，包含 5 个 target：`InputMethod`（macOS 输入法 bundle）、`InputMethodSettings`、`MenuBarApp`（LSUIElement 菜单栏宿主）、`InputMethodContainer`、`KeyboardExtension`。容器 App 的 `Embed App Extensions` 阶段目前只嵌入 `KeyboardExtension.appex`；分享和小组件 target 已移除，源码保留但暂不编译。各 target 直接编译 `InputCore` 源码，不依赖 SwiftPM 解析。
 
 ## 本地验证
 
@@ -28,12 +28,10 @@ xcodebuild -project InputMethodProduct.xcodeproj -target InputMethodSettings -co
 xcodebuild -project InputMethodProduct.xcodeproj -target InputMethod -configuration Debug -destination 'generic/platform=macOS' build
 xcodebuild -project InputMethodProduct.xcodeproj -target MenuBarApp -configuration Debug -destination 'generic/platform=macOS' build
 xcodebuild -project InputMethodProduct.xcodeproj -scheme InputMethodContainer -configuration Debug -destination 'generic/platform=iOS Simulator' build
-xcodebuild -project InputMethodProduct.xcodeproj -scheme KeyboardExtension -configuration Debug -destination 'generic/platform=iOS Simulator' build
-xcodebuild -project InputMethodProduct.xcodeproj -scheme ShareExtension -configuration Debug -destination 'generic/platform=iOS Simulator' build
-xcodebuild -project InputMethodProduct.xcodeproj -scheme WidgetExtension -configuration Debug -destination 'generic/platform=iOS Simulator' build
+xcodebuild -project InputMethodProduct.xcodeproj -scheme InputMethodContainer -configuration Debug -destination 'generic/platform=iOS' build
 ```
 
-iOS 模拟器构建必须用 `-scheme`，用 `-target` 时 Xcode 会忽略 `-destination` 并按真机签名去找描述文件。模拟器容器 App 的产物在 `build/Debug-iphonesimulator/InputMethodContainer.app/PlugIns/`，包含 `KeyboardExtension.appex`、`ShareExtension.appex`、`WidgetExtension.appex`。
+iOS 构建必须用 `-scheme`，用 `-target` 时 Xcode 会忽略 `-destination` 并按真机签名去找描述文件。容器 App 的产物在 `build/Debug-iphonesimulator/` 或 `build/Debug-iphoneos/` 的 `InputMethodContainer.app/PlugIns/`，目前只包含 `KeyboardExtension.appex`。
 
 安装 macOS 输入法到用户目录：
 
@@ -68,12 +66,10 @@ python3 scripts/generate_xcodeproj.py
 | MenuBarApp | `com.leo12025.inputmethod.menubar` | 本地签名，无需注册 |
 | InputMethodContainer | `com.leo12025.inputmethod.container` | 精确 App ID，已注册，开启 App Groups |
 | KeyboardExtension | `com.leo12025.inputmethod.container.keyboard` | 精确 App ID，已注册，开启 App Groups |
-| ShareExtension | `com.leo12025.inputmethod.container.share` | 精确 App ID，需首次在 Xcode 自动注册 |
-| WidgetExtension | `com.leo12025.inputmethod.container.widget` | 精确 App ID，需首次在 Xcode 自动注册 |
 
 - iOS 的 App Groups 不能用通配 App ID，容器 App 和键盘扩展必须各自保留精确 App ID。
-- 分享扩展和小组件不使用 App Group，只声明 Keychain 访问组；首次真机构建时在 Xcode 的 Signing & Capabilities 中让 Xcode 自动注册 App ID。命令行因账号凭据无法代为更新 portal。
-- 容器 App 嵌入三个扩展，因此真机构建需要这三个 App ID 全部就绪；免费团队配额释放前可用模拟器验证完整 App。
+- 容器 App 目前只嵌入键盘扩展，真机构建只需上表两个已注册的 App ID；`build/Debug-iphoneos/InputMethodContainer.app` 已用 `Apple Development` 签名并仅包含 `KeyboardExtension.appex`，可直接安装到已注册设备。
+- `ShareExtension` / `WidgetExtension` 的源码保留但不进入构建，因此其 App ID（`.container.share`、`.container.widget`）暂不需要注册。若以后恢复，需在 `scripts/generate_xcodeproj.py` 中加回 target 与 `EXTENSION_LABELS`，并在 Xcode 的 Signing & Capabilities 中自动注册对应 App ID；命令行因账号凭据无法代为更新 portal。
 - App Group 标识沿用团队已注册的 `group.com.example.inputmethod`，与 `Sources/InputCore/Support/AppGroup.swift` 及容器/键盘的 entitlements 一致。若改名，必须先在开发者后台注册新 App Group 并重新生成描述文件。
 - 个人免费团队的描述文件 7 天过期，不能上架/TestFlight；正式分发需付费开发者账号。
 
@@ -85,4 +81,4 @@ python3 scripts/generate_xcodeproj.py
 - iOS 键盘扩展没有公开 API 获取宿主 App Bundle ID 或精确选区范围：场景检测使用文本上下文，选区替换按记录的源文本长度回删；键盘区外系统边缘手势和“跳到下一输入框”只能用 UIKit 可行行为近似替代。
 - macOS 全局热键、屏幕边缘 AI 侧栏与选区工具条依赖辅助功能权限；被拒绝时通过菜单栏入口降级。不同宿主 App 对 IMK 事件转发程度不一致，保留 `IMKCandidates` 兼容路径。
 - 四格式导入器覆盖常见写法，但无法保证所有厂商变体；本地 AI 回退是确定性规则引擎，不是训练模型。云词库与多模型需要用户提供端点。
-- 当前版本没有 iCloud/CloudKit 同步；配置在设置保存、输入法激活、键盘出现时重新加载，没有文件监听或 IPC 强同步。真机 iOS 构建仍受免费团队 App ID/描述文件配额限制。
+- 当前版本没有 iCloud/CloudKit 同步；配置在设置保存、输入法激活、键盘出现时重新加载，没有文件监听或 IPC 强同步。真机 iOS 构建目前只需容器 + 键盘两个已注册 App ID；分享/小组件暂不进入构建，不再占用免费团队 App ID 配额。
